@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:what2eat_starter/features/admin/admin_dashboard_page.dart';
@@ -226,7 +228,7 @@ void main() {
     },
   );
 
-  testWidgets('Approving warns about missing documents and confirms', (
+  testWidgets('Approval is blocked until required documents are verified', (
     tester,
   ) async {
     final repo = FakeVendorApplicationRepository();
@@ -237,50 +239,228 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Missing required documents: IC Photo — Back, Selfie with IC, '
-        'Typhoid Vaccination Evidence.',
+        'Verify these required documents first: IC Photo — Front, '
+        'IC Photo — Back, Selfie with IC, Typhoid Vaccination Evidence, '
+        'Food Preparation Area Photos.',
       ),
       findsOneWidget,
     );
-    // Cancel leaves the application untouched.
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('confirm-decision')))
+          .onPressed,
+      isNull,
+    );
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(repo.reviews, isEmpty);
+  });
+
+  testWidgets('A fully verified application can be approved', (tester) async {
+    final repo = FakeVendorApplicationRepository([
+      sampleApplication(
+        'ready',
+        business: 'Ready Kitchen',
+        documents: verifiedRequiredDocuments,
+      ),
+    ]);
+    await openDashboard(tester, applications: repo);
+    await tester.tap(find.byKey(const ValueKey('admin-application-ready')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('approve-application')));
     await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('unverified-documents-warning')),
+      findsNothing,
+    );
     await tester.tap(find.byKey(const ValueKey('confirm-decision')));
     await tester.pumpAndSettle();
     expect(repo.reviews.single.approve, isTrue);
     expect(repo.reviews.single.reason, isNull);
     expect(
-      find.text(
-        'Fresh Campus Kitchen was approved. The applicant was emailed.',
-      ),
+      find.text('Ready Kitchen was approved. The applicant was emailed.'),
       findsOneWidget,
     );
     await tester.tap(find.byKey(const ValueKey('admin-tab-Reviews')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('reviews-filter-approved')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('review-app-001')), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-ready')), findsOneWidget);
+  });
+
+  testWidgets('Each file can be verified, rejected with a note and undone', (
+    tester,
+  ) async {
+    final repo = FakeVendorApplicationRepository();
+    await openDashboard(tester, applications: repo);
+    await tester.tap(find.byKey(const ValueKey('admin-application-app-001')));
+    await tester.pumpAndSettle();
+    final kitchen = find.byKey(const ValueKey('document-kitchen'));
+    await tester.scrollUntilVisible(
+      kitchen,
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const ValueKey('application-details-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(kitchen);
+    await tester.pumpAndSettle();
+    // Verify the first photo.
+    await tester.tap(find.byKey(const ValueKey('verify-file-0')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('undo-file-0')), findsOneWidget);
+    // Rejecting needs a note.
+    final reject = find.byKey(const ValueKey('reject-file-1'));
+    await tester.ensureVisible(reject);
+    await tester.tap(reject);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-document-reject')));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a note for the applicant.'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('document-note')),
+      'Photo is blurry',
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-document-reject')));
+    await tester.pumpAndSettle();
+    expect(find.text('Rejected · Photo is blurry'), findsOneWidget);
+    expect(repo.documentReviews, [
+      (id: 'd2', status: DocumentReviewStatus.verified, note: null),
+      (
+        id: 'd3',
+        status: DocumentReviewStatus.rejected,
+        note: 'Photo is blurry',
+      ),
+    ]);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 files · Required · Rejected'), findsOneWidget);
+    // The rejection reason starts with the document note.
+    await tester.tap(find.byKey(const ValueKey('reject-application')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextFormField>(find.byKey(const ValueKey('rejection-reason')))
+          .controller
+          ?.text,
+      'Food Preparation Area Photos: Photo is blurry',
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    // Undo returns the verified photo to "not checked".
+    await tester.tap(kitchen);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('undo-file-0')));
+    await tester.pumpAndSettle();
+    expect(repo.documentReviews.last.status, DocumentReviewStatus.pending);
+    expect(find.byKey(const ValueKey('verify-file-0')), findsOneWidget);
+  });
+
+  testWidgets('Leaving the page while a document save runs is safe', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    final repo = FakeVendorApplicationRepository()..documentGate = gate.future;
+    await openDashboard(tester, applications: repo);
+    await tester.tap(find.byKey(const ValueKey('admin-application-app-001')));
+    await tester.pumpAndSettle();
+    final front = find.byKey(const ValueKey('document-ic_front'));
+    await tester.scrollUntilVisible(
+      front,
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const ValueKey('application-details-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(front);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('verify-file-0')));
+    await tester.pump();
+    // Close the dialog and leave the page before the save finishes.
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(repo.documentReviews.single.status, DocumentReviewStatus.verified);
+  });
+
+  testWidgets('Document errors show in the dialog; reviewed ones are locked', (
+    tester,
+  ) async {
+    final repo = FakeVendorApplicationRepository([
+      sampleApplication('open', documents: verifiedRequiredDocuments),
+      sampleApplication(
+        'done',
+        status: ApplicationReviewStatus.approved,
+        day: 10,
+        documents: verifiedRequiredDocuments,
+      ),
+    ])..documentFailure = const VendorApplicationFailure('Server said no.');
+    await openDashboard(tester, applications: repo);
+    await tester.tap(find.byKey(const ValueKey('admin-application-open')));
+    await tester.pumpAndSettle();
+    final selfie = find.byKey(const ValueKey('document-selfie'));
+    final scroll = find
+        .descendant(
+          of: find.byKey(const ValueKey('application-details-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(selfie, 300, scrollable: scroll);
+    expect(find.text('1 file · Required · Verified'), findsWidgets);
+    await tester.tap(selfie);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('undo-file-0')));
+    await tester.pumpAndSettle();
+    expect(find.text('Server said no.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('undo-file-0')), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    // An approved application's documents can be viewed but not changed.
+    await tester.tap(find.byKey(const ValueKey('admin-tab-Reviews')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('review-done')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('review-done')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(selfie, 300, scrollable: scroll);
+    await tester.tap(selfie);
+    await tester.pumpAndSettle();
+    expect(find.text('Verified'), findsOneWidget);
+    expect(find.byKey(const ValueKey('undo-file-0')), findsNothing);
+    expect(find.byKey(const ValueKey('verify-file-0')), findsNothing);
   });
 
   for (final size in [(320.0, 1.6), (411.0, 2.0)]) {
     testWidgets('Decision dialogs fit ${size.$1} at ${size.$2}x text', (
       tester,
     ) async {
-      final repo = FakeVendorApplicationRepository()
-        ..reviewFailure = const VendorApplicationFailure(
-          'The server did not respond in time, so the decision may or may '
-          'not have been saved. Go back and refresh to check its status.',
-        );
+      final repo =
+          FakeVendorApplicationRepository([
+              sampleApplication('ready', documents: verifiedRequiredDocuments),
+            ])
+            ..reviewFailure = const VendorApplicationFailure(
+              'The server did not respond in time, so the decision may or may '
+              'not have been saved. Go back and refresh to check its status.',
+            );
       await openDashboard(
         tester,
         width: size.$1,
         scale: size.$2,
         applications: repo,
       );
-      final card = find.byKey(const ValueKey('admin-application-app-001'));
+      final card = find.byKey(const ValueKey('admin-application-ready'));
       await tester.ensureVisible(card);
       await tester.tap(card);
       await tester.pumpAndSettle();
@@ -309,12 +489,15 @@ void main() {
   testWidgets('A failed decision stays on the page and shows why', (
     tester,
   ) async {
-    final repo = FakeVendorApplicationRepository()
-      ..reviewFailure = const VendorApplicationFailure(
-        'This application was already reviewed. Refresh to see its status.',
-      );
+    final repo =
+        FakeVendorApplicationRepository([
+            sampleApplication('ready', documents: verifiedRequiredDocuments),
+          ])
+          ..reviewFailure = const VendorApplicationFailure(
+            'This application was already reviewed. Refresh to see its status.',
+          );
     await openDashboard(tester, applications: repo);
-    await tester.tap(find.byKey(const ValueKey('admin-application-app-001')));
+    await tester.tap(find.byKey(const ValueKey('admin-application-ready')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('approve-application')));
     await tester.pumpAndSettle();
@@ -376,8 +559,8 @@ void main() {
         .first;
     final kitchen = find.byKey(const ValueKey('document-kitchen'));
     await tester.scrollUntilVisible(kitchen, 300, scrollable: scroll);
-    expect(find.text('2 files · Required'), findsOneWidget);
-    expect(find.text('1 file · Required'), findsOneWidget);
+    expect(find.text('2 files · Required · Not checked'), findsOneWidget);
+    expect(find.text('1 file · Required · Not checked'), findsOneWidget);
     expect(find.text('Not provided · Required'), findsNWidgets(3));
     expect(find.text('Not provided · Optional'), findsNWidgets(2));
     await tester.tap(kitchen);

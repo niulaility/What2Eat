@@ -24,6 +24,17 @@ VendorApplication sampleApplication(
   documents: documents,
 );
 
+/// One verified file for every required document type.
+final verifiedRequiredDocuments = <VendorApplicationDocument>[
+  for (final type in ['ic_front', 'ic_back', 'selfie', 'typhoid', 'kitchen'])
+    VendorApplicationDocument(
+      id: 'v-$type',
+      type: type,
+      path: 'u/$type.jpg',
+      status: DocumentReviewStatus.verified,
+    ),
+];
+
 final sampleApplications = [
   sampleApplication(
     'app-001',
@@ -108,5 +119,24 @@ class FakeVendorApplicationRepository implements VendorApplicationRepository {
   Future<bool> sendReviewNotice(String applicationId) async {
     notices.add(applicationId);
     return emailSent;
+  }
+
+  /// Thrown by [setDocumentStatus] when set.
+  VendorApplicationFailure? documentFailure;
+
+  /// When set, [setDocumentStatus] waits for it before finishing.
+  Future<void>? documentGate;
+  final documentReviews =
+      <({String id, DocumentReviewStatus status, String? note})>[];
+
+  @override
+  Future<void> setDocumentStatus(
+    String documentId,
+    DocumentReviewStatus status, {
+    String? note,
+  }) async {
+    if (documentGate != null) await documentGate;
+    if (documentFailure != null) throw documentFailure!;
+    documentReviews.add((id: documentId, status: status, note: note));
   }
 }
