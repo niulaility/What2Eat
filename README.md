@@ -28,7 +28,9 @@ Storage and Edge Functions).
 
 ### Administrators
 - Review vendor applications with their submitted documents
-- Approve or reject applications; the applicant is emailed the decision
+- Verify or reject each document, with a note explaining any problem
+- Approve applications once every required document is verified, or reject
+  them with a reason; the applicant is emailed the decision
 - Manage accounts and supported universities *(in progress: preview screens)*
 
 ## Tech stack

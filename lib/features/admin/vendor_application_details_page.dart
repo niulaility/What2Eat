@@ -40,7 +40,7 @@ class ApplicationLogo extends StatelessWidget {
   }
 }
 
-class VendorApplicationDetailsPage extends StatelessWidget {
+class VendorApplicationDetailsPage extends StatefulWidget {
   const VendorApplicationDetailsPage({
     super.key,
     required this.application,
@@ -49,21 +49,26 @@ class VendorApplicationDetailsPage extends StatelessWidget {
   final VendorApplication application;
   final VendorApplicationRepository repository;
 
+  @override
+  State<VendorApplicationDetailsPage> createState() =>
+      _VendorApplicationDetailsPageState();
+}
+
+class _VendorApplicationDetailsPageState
+    extends State<VendorApplicationDetailsPage> {
+  /// Updated in place as documents are verified or rejected.
+  late VendorApplication application = widget.application;
+
   /// Opens the decision dialog. When the decision is saved, closes this page
   /// and returns the confirmation message to the dashboard.
   Future<void> _decide(BuildContext context, bool approve) async {
-    final missing = vendorDocumentTypes
-        .where((t) => !t.optional && application.documentsOf(t.type).isEmpty)
-        .map((t) => t.title)
-        .toList();
     final message = await showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _DecisionDialog(
         approve: approve,
         application: application,
-        repository: repository,
-        missingRequired: missing,
+        repository: widget.repository,
       ),
     );
     if (message != null && context.mounted) {
@@ -71,39 +76,21 @@ class VendorApplicationDetailsPage extends StatelessWidget {
     }
   }
 
-  Future<void> _document(
-    BuildContext context,
-    String title,
-    List<VendorApplicationDocument> files,
-  ) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(title),
-      scrollable: true,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < files.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _DocumentImage(
-                key: ValueKey('document-file-$i'),
-                loadUrl: () => repository.documentUrl(files[i].path),
-                label: files.length == 1
-                    ? title
-                    : '$title (${i + 1} of ${files.length})',
-              ),
-            ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+  Future<void> _document(BuildContext context, VendorDocumentType type) =>
+      showDialog<void>(
+        context: context,
+        builder: (_) => _DocumentReviewDialog(
+          title: type.title,
+          files: application.documentsOf(type.type),
+          repository: widget.repository,
+          editable: application.status == ApplicationReviewStatus.pending,
+          // The save can finish after the admin has already left this page.
+          onChanged: (document) {
+            if (!mounted) return;
+            setState(() => application = application.withDocument(document));
+          },
         ),
-      ],
-    ),
-  );
+      );
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -309,34 +296,250 @@ class VendorApplicationDetailsPage extends StatelessWidget {
   Widget _documentTile(BuildContext context, VendorDocumentType type) {
     final files = application.documentsOf(type.type);
     final requirement = type.optional ? 'Optional' : 'Required';
+    final status = combinedDocumentStatus(files);
+    final (IconData icon, Color color) = switch (status) {
+      null when type.optional => (Icons.remove_circle_outline, _grey),
+      null => (Icons.error_outline, _red),
+      DocumentReviewStatus.verified => (Icons.check_circle_outline, _green),
+      DocumentReviewStatus.rejected => (Icons.cancel_outlined, _red),
+      DocumentReviewStatus.pending => (Icons.description_outlined, _green),
+    };
     return ListTile(
       key: ValueKey('document-${type.type}'),
       contentPadding: EdgeInsets.zero,
-      leading: Icon(
-        files.isEmpty
-            ? (type.optional
-                  ? Icons.remove_circle_outline
-                  : Icons.error_outline)
-            : Icons.description_outlined,
-        color: files.isEmpty
-            ? (type.optional
-                  ? const Color(0xFF92978B)
-                  : const Color(0xFFAC3530))
-            : _green,
-      ),
+      leading: Icon(icon, color: color),
       title: Text(
         type.title,
         style: const TextStyle(fontSize: 16, height: 1.4),
       ),
       subtitle: Text(
-        files.isEmpty
+        status == null
             ? 'Not provided · $requirement'
-            : '${files.length} ${files.length == 1 ? 'file' : 'files'} · $requirement',
+            : '${files.length} ${files.length == 1 ? 'file' : 'files'} · '
+                  '$requirement · ${_statusLabel(status)}',
       ),
       trailing: files.isEmpty ? null : const Icon(Icons.chevron_right),
-      onTap: files.isEmpty ? null : () => _document(context, type.title, files),
+      onTap: files.isEmpty ? null : () => _document(context, type),
     );
   }
+}
+
+const _red = Color(0xFFAC3530);
+const _grey = Color(0xFF92978B);
+
+String _statusLabel(DocumentReviewStatus status) => switch (status) {
+  // Non-breaking space: never split into "Not" / "checked".
+  DocumentReviewStatus.pending => 'Not checked',
+  DocumentReviewStatus.verified => 'Verified',
+  DocumentReviewStatus.rejected => 'Rejected',
+};
+
+/// Shows every file of one document type, each with Verify / Reject (or
+/// Undo once decided) while the application is pending.
+class _DocumentReviewDialog extends StatefulWidget {
+  const _DocumentReviewDialog({
+    required this.title,
+    required this.files,
+    required this.repository,
+    required this.editable,
+    required this.onChanged,
+  });
+  final String title;
+  final List<VendorApplicationDocument> files;
+  final VendorApplicationRepository repository;
+  final bool editable;
+  final ValueChanged<VendorApplicationDocument> onChanged;
+  @override
+  State<_DocumentReviewDialog> createState() => _DocumentReviewDialogState();
+}
+
+class _DocumentReviewDialogState extends State<_DocumentReviewDialog> {
+  late final _files = List.of(widget.files);
+  String? _busyId, _error;
+
+  Future<void> _set(int index, DocumentReviewStatus status) async {
+    String? note;
+    if (status == DocumentReviewStatus.rejected) {
+      note = await showDialog<String>(
+        context: context,
+        builder: (_) => const _DocumentNoteDialog(),
+      );
+      if (note == null) return;
+    }
+    final file = _files[index];
+    setState(() {
+      _busyId = file.id;
+      _error = null;
+    });
+    try {
+      await widget.repository.setDocumentStatus(file.id, status, note: note);
+      final updated = file.withReview(status, note?.trim());
+      widget.onChanged(updated);
+      if (mounted) setState(() => _files[index] = updated);
+    } on VendorApplicationFailure catch (failure) {
+      if (mounted) setState(() => _error = failure.message);
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    scrollable: true,
+    content: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < _files.length; i++) ...[
+          _DocumentImage(
+            key: ValueKey('document-file-$i'),
+            loadUrl: () => widget.repository.documentUrl(_files[i].path),
+            label: _files.length == 1
+                ? widget.title
+                : '${widget.title} (${i + 1} of ${_files.length})',
+          ),
+          const SizedBox(height: 8),
+          _fileStatus(i),
+          const SizedBox(height: 20),
+        ],
+        if (_error != null)
+          Text(
+            _error!,
+            key: const ValueKey('document-error'),
+            style: const TextStyle(color: _red),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Close'),
+      ),
+    ],
+  );
+
+  Widget _fileStatus(int i) {
+    final file = _files[i];
+    final busy = _busyId != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          file.status == DocumentReviewStatus.rejected &&
+                  file.reviewNote != null
+              ? 'Rejected · ${file.reviewNote}'
+              : _statusLabel(file.status),
+          key: ValueKey('document-file-$i-status'),
+          style: TextStyle(
+            fontWeight: FontWeight.w600,
+            color: file.status == DocumentReviewStatus.rejected ? _red : _green,
+          ),
+        ),
+        if (widget.editable) ...[
+          const SizedBox(height: 8),
+          if (_busyId == file.id)
+            const Center(child: CircularProgressIndicator())
+          else if (file.status == DocumentReviewStatus.pending)
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton(
+                  key: ValueKey('reject-file-$i'),
+                  style: OutlinedButton.styleFrom(foregroundColor: _red),
+                  onPressed: busy
+                      ? null
+                      : () => _set(i, DocumentReviewStatus.rejected),
+                  child: const Text('Reject'),
+                ),
+                FilledButton(
+                  key: ValueKey('verify-file-$i'),
+                  onPressed: busy
+                      ? null
+                      : () => _set(i, DocumentReviewStatus.verified),
+                  child: const Text('Verify'),
+                ),
+              ],
+            )
+          else
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                key: ValueKey('undo-file-$i'),
+                onPressed: busy
+                    ? null
+                    : () => _set(i, DocumentReviewStatus.pending),
+                child: const Text('Undo'),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Asks for the note sent to the applicant when a document is rejected.
+class _DocumentNoteDialog extends StatefulWidget {
+  const _DocumentNoteDialog();
+  @override
+  State<_DocumentNoteDialog> createState() => _DocumentNoteDialogState();
+}
+
+class _DocumentNoteDialogState extends State<_DocumentNoteDialog> {
+  final _form = GlobalKey<FormState>();
+  final _note = TextEditingController();
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Reject document?'),
+    scrollable: true,
+    content: Form(
+      key: _form,
+      child: TextFormField(
+        key: const ValueKey('document-note'),
+        controller: _note,
+        autofocus: true,
+        minLines: 2,
+        maxLines: 4,
+        maxLength: 300,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        decoration: const InputDecoration(
+          labelText: 'What is wrong with it?',
+          hintText: 'e.g. Photo is blurry',
+          alignLabelWithHint: true,
+          border: OutlineInputBorder(),
+          errorMaxLines: 3,
+        ),
+        validator: (value) => (value ?? '').trim().isEmpty
+            ? 'Enter a note for the applicant.'
+            : null,
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        key: const ValueKey('confirm-document-reject'),
+        style: FilledButton.styleFrom(backgroundColor: _red),
+        onPressed: () {
+          if (_form.currentState!.validate()) {
+            Navigator.pop(context, _note.text.trim());
+          }
+        },
+        child: const Text('Reject'),
+      ),
+    ],
+  );
 }
 
 /// Requests a signed URL, then shows the image with loading and error states.
@@ -399,7 +602,10 @@ class _DocumentImageState extends State<_DocumentImage> {
             width: double.infinity,
             fit: BoxFit.contain,
             semanticLabel: widget.label,
-            loadingBuilder: (context, child, progress) => progress == null
+            // Keep the spinner until the first frame is decoded; before that
+            // the image has no size and the dialog would collapse, then jump.
+            frameBuilder: (context, child, frame, synchronous) =>
+                synchronous || frame != null
                 ? child
                 : _placeholder(const CircularProgressIndicator()),
             errorBuilder: (_, _, _) => _failed(),
@@ -472,19 +678,31 @@ class _DecisionDialog extends StatefulWidget {
     required this.approve,
     required this.application,
     required this.repository,
-    required this.missingRequired,
   });
   final bool approve;
   final VendorApplication application;
   final VendorApplicationRepository repository;
-  final List<String> missingRequired;
   @override
   State<_DecisionDialog> createState() => _DecisionDialogState();
 }
 
 class _DecisionDialogState extends State<_DecisionDialog> {
   final _form = GlobalKey<FormState>();
-  final _reason = TextEditingController();
+  // Starts with the notes from rejected documents, ready to edit.
+  late final _reason = TextEditingController(
+    text: {
+      for (final type in vendorDocumentTypes)
+        for (final file in widget.application.documentsOf(type.type))
+          if (file.status == DocumentReviewStatus.rejected &&
+              file.reviewNote != null)
+            '${type.title}: ${file.reviewNote}',
+    }.join('\n'),
+  );
+
+  /// Required documents that must be verified before approval.
+  late final _blocking = widget.approve
+      ? widget.application.unverifiedRequiredDocuments
+      : const <String>[];
   bool _saving = false;
   String? _error;
 
@@ -553,11 +771,12 @@ class _DecisionDialogState extends State<_DecisionDialog> {
                   ? 'The vendor account will be activated, the business will be visible to students, and the applicant will be emailed.'
                   : 'The applicant will not be able to sign in and will be emailed this reason.',
             ),
-            if (widget.approve && widget.missingRequired.isNotEmpty) ...[
+            if (_blocking.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text(
-                'Missing required documents: ${widget.missingRequired.join(', ')}.',
-                key: const ValueKey('missing-documents-warning'),
+                'Verify these required documents first: '
+                '${_blocking.join(', ')}.',
+                key: const ValueKey('unverified-documents-warning'),
                 style: const TextStyle(color: Color(0xFFAC3530)),
               ),
             ],
@@ -601,7 +820,7 @@ class _DecisionDialogState extends State<_DecisionDialog> {
         ),
         FilledButton(
           key: const ValueKey('confirm-decision'),
-          onPressed: _saving ? null : _submit,
+          onPressed: _saving || _blocking.isNotEmpty ? null : _submit,
           style: widget.approve
               ? null
               : FilledButton.styleFrom(
