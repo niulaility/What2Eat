@@ -74,7 +74,7 @@ class AdminReviewsPage extends StatefulWidget {
 }
 
 class _AdminReviewsPageState extends State<AdminReviewsPage> {
-  ApplicationReviewStatus? _status;
+  ApplicationDisplayStatus? _status;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -105,7 +105,8 @@ class _AdminReviewsPageState extends State<AdminReviewsPage> {
   Widget _list(List<VendorApplication> all) {
     final shown = all
         .where(
-          (application) => _status == null || application.status == _status,
+          (application) =>
+              _status == null || application.displayStatus == _status,
         )
         .toList();
     return Column(
@@ -122,11 +123,11 @@ class _AdminReviewsPageState extends State<AdminReviewsPage> {
               selectedColor: const Color(0xFFFFD85C),
               onSelected: (_) => setState(() => _status = null),
             ),
-            for (final status in ApplicationReviewStatus.values)
+            for (final status in ApplicationDisplayStatus.values)
               ChoiceChip(
                 key: ValueKey('reviews-filter-${status.name}'),
                 label: Text(
-                  '${status.name[0].toUpperCase()}${status.name.substring(1)} (${all.where((application) => application.status == status).length})',
+                  '${status.name[0].toUpperCase()}${status.name.substring(1)} (${all.where((application) => application.displayStatus == status).length})',
                 ),
                 selected: _status == status,
                 selectedColor: const Color(0xFFFFD85C),
@@ -205,21 +206,24 @@ class _AdminReviewsPageState extends State<AdminReviewsPage> {
                             vertical: 6,
                           ),
                           decoration: BoxDecoration(
-                            color: switch (application.status) {
-                              ApplicationReviewStatus.pending => const Color(
+                            color: switch (application.displayStatus) {
+                              ApplicationDisplayStatus.pending => const Color(
                                 0xFFFFF0C0,
                               ),
-                              ApplicationReviewStatus.approved => const Color(
+                              ApplicationDisplayStatus.approved => const Color(
                                 0xFFEEF1E4,
                               ),
-                              ApplicationReviewStatus.rejected => const Color(
+                              ApplicationDisplayStatus.suspended ||
+                              ApplicationDisplayStatus.rejected => const Color(
                                 0xFFFCEAE7,
                               ),
                             },
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            application.statusLabel,
+                            application.isResubmission
+                                ? 'Pending · Resubmitted'
+                                : application.statusLabel,
                             style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,

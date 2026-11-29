@@ -1,4 +1,5 @@
 import 'vendor_application_pending_page.dart';
+import 'vendor_application_status_page.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -195,6 +196,30 @@ class _VendorRegistrationPageState extends State<VendorRegistrationPage> {
         throw const AuthException(
             'This email belongs to a non-vendor account. Use another email.');
       }
+      // An application already exists for this account: show its status
+      // instead of saving a second copy of the documents.
+      final existing = await client
+          .from('vendors')
+          .select('status')
+          .eq('user_id', user.id)
+          .maybeSingle();
+      if (existing != null) {
+        if (existing['status'] == 'approved') {
+          await client.auth.signOut();
+          if (mounted) {
+            message('This vendor account is already approved. Sign in instead.');
+          }
+          return;
+        }
+        if (!mounted) return;
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute<void>(
+            builder: (_) => const VendorApplicationStatusPage(),
+          ),
+          (_) => false,
+        );
+        return;
+      }
       final logoBytes = uploads['logo']?.first;
       String? logoUrl;
       if (logoBytes != null) {
@@ -290,8 +315,8 @@ class _VendorRegistrationPageState extends State<VendorRegistrationPage> {
         // The application is saved; report email failure on the pending page.
         debugPrint('Vendor application email failed: $error');
       }
-      // A submitted application is not an active vendor session. The database
-      // access-token hook also blocks subsequent sign-ins until approval.
+      // A submitted application is not an active vendor session; signing in
+      // again shows the application status screen.
       // Sign-out is best-effort: the application has already been saved, so a
       // transient auth/network error must not keep the user on the form.
       try {

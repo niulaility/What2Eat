@@ -160,6 +160,21 @@ class _VendorApplicationDetailsPageState
                   ],
                 ),
               ),
+              if (application.displayStatus ==
+                      ApplicationDisplayStatus.suspended &&
+                  application.suspensionReason != null)
+                _Section(
+                  title: 'Reason for suspension',
+                  child: Text(
+                    application.suspensionReason!,
+                    key: const ValueKey('suspension-reason'),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      height: 1.4,
+                      color: _ink,
+                    ),
+                  ),
+                ),
               if (application.rejectionReason != null)
                 _Section(
                   title: 'Reason for rejection',
@@ -231,6 +246,43 @@ class _VendorApplicationDetailsPageState
                   ],
                 ),
               ),
+              if (application.history.isNotEmpty)
+                _Section(
+                  title: 'Status history',
+                  child: Column(
+                    key: const ValueKey('status-history'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final event in application.history.reversed)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                event.label,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: _ink,
+                                ),
+                              ),
+                              Text(
+                                formatApplicationDate(event.at),
+                                style: const TextStyle(color: _green),
+                              ),
+                              if (event.note != null &&
+                                  event.note!.trim().isNotEmpty)
+                                Text(
+                                  event.note!.trim(),
+                                  style: const TextStyle(color: _ink),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               const Text(
                 'The applicant accepted the vendor registration agreement.',
                 style: TextStyle(fontSize: 14, height: 1.4, color: _green),
@@ -240,57 +292,115 @@ class _VendorApplicationDetailsPageState
         ),
       ),
     ),
-    bottomNavigationBar: application.status != ApplicationReviewStatus.pending
-        ? null
-        : Material(
-            color: _cream,
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            key: const ValueKey('reject-application'),
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size.fromHeight(52),
-                              foregroundColor: const Color(0xFFAC3530),
-                              side: const BorderSide(color: Color(0xFFAC3530)),
-                            ),
-                            onPressed: () => _decide(context, false),
-                            child: const Text(
-                              'Reject',
-                              style: TextStyle(fontSize: 16),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: FilledButton(
-                            key: const ValueKey('approve-application'),
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size.fromHeight(52),
-                              backgroundColor: const Color(0xFFFFD85C),
-                              foregroundColor: _ink,
-                            ),
-                            onPressed: () => _decide(context, true),
-                            child: const Text(
-                              'Approve',
-                              style: TextStyle(fontSize: 16),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+    bottomNavigationBar: switch (application.displayStatus) {
+      ApplicationDisplayStatus.rejected => null,
+      ApplicationDisplayStatus.approved ||
+      ApplicationDisplayStatus.suspended => _suspensionBar(context),
+      ApplicationDisplayStatus.pending => _decisionBar(context),
+    },
+  );
+
+  Widget _suspensionBar(BuildContext context) {
+    final suspended =
+        application.displayStatus == ApplicationDisplayStatus.suspended;
+    return Material(
+      color: _cream,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          child: suspended
+              ? FilledButton.icon(
+                  key: const ValueKey('reactivate-vendor'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                  onPressed: () => _changeSuspension(context, false),
+                  icon: const Icon(Icons.play_circle_outline),
+                  label: const Text(
+                    'Reactivate vendor',
+                    style: TextStyle(fontSize: 16),
+                  ),
+                )
+              : OutlinedButton.icon(
+                  key: const ValueKey('suspend-vendor'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    foregroundColor: _red,
+                    side: const BorderSide(color: _red),
+                  ),
+                  onPressed: () => _changeSuspension(context, true),
+                  icon: const Icon(Icons.block),
+                  label: const Text(
+                    'Suspend vendor',
+                    style: TextStyle(fontSize: 16),
+                  ),
                 ),
-              ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _changeSuspension(BuildContext context, bool suspend) async {
+    final message = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _SuspensionDialog(
+        suspend: suspend,
+        application: application,
+        repository: widget.repository,
+      ),
+    );
+    if (message != null && context.mounted) {
+      Navigator.of(context).pop(message);
+    }
+  }
+
+  Widget _decisionBar(BuildContext context) => Material(
+    color: _cream,
+    child: SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    key: const ValueKey('reject-application'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(52),
+                      foregroundColor: const Color(0xFFAC3530),
+                      side: const BorderSide(color: Color(0xFFAC3530)),
+                    ),
+                    onPressed: () => _decide(context, false),
+                    child: const Text('Reject', style: TextStyle(fontSize: 16)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    key: const ValueKey('approve-application'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(52),
+                      backgroundColor: const Color(0xFFFFD85C),
+                      foregroundColor: _ink,
+                    ),
+                    onPressed: () => _decide(context, true),
+                    child: const Text(
+                      'Approve',
+                      style: TextStyle(fontSize: 16),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
+          ],
+        ),
+      ),
+    ),
   );
 
   Widget _documentTile(BuildContext context, VendorDocumentType type) {
@@ -769,7 +879,7 @@ class _DecisionDialogState extends State<_DecisionDialog> {
             Text(
               widget.approve
                   ? 'The vendor account will be activated, the business will be visible to students, and the applicant will be emailed.'
-                  : 'The applicant will not be able to sign in and will be emailed this reason.',
+                  : 'The applicant will be emailed this reason and can fix and resubmit the application.',
             ),
             if (_blocking.isNotEmpty) ...[
               const SizedBox(height: 12),
@@ -832,6 +942,139 @@ class _DecisionDialogState extends State<_DecisionDialog> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : Text(widget.approve ? 'Approve' : 'Reject'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Suspends (with a reason) or reactivates an approved vendor. Pops with the
+/// confirmation message once saved.
+class _SuspensionDialog extends StatefulWidget {
+  const _SuspensionDialog({
+    required this.suspend,
+    required this.application,
+    required this.repository,
+  });
+  final bool suspend;
+  final VendorApplication application;
+  final VendorApplicationRepository repository;
+  @override
+  State<_SuspensionDialog> createState() => _SuspensionDialogState();
+}
+
+class _SuspensionDialogState extends State<_SuspensionDialog> {
+  final _form = GlobalKey<FormState>();
+  final _reason = TextEditingController();
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.repository.setSuspended(
+        widget.application.id,
+        suspended: widget.suspend,
+        reason: _reason.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        widget.suspend
+            ? '${widget.application.businessName} was suspended.'
+            : '${widget.application.businessName} was reactivated.',
+      );
+    } on VendorApplicationFailure catch (failure) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = failure.message;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: AlertDialog(
+      title: Text(widget.suspend ? 'Suspend vendor?' : 'Reactivate vendor?'),
+      scrollable: true,
+      content: Form(
+        key: _form,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              widget.application.businessName,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              widget.suspend
+                  ? 'The vendor will be hidden from students and cannot sign in. They see this reason when they try.'
+                  : 'The vendor will be visible to students again and can sign in.',
+            ),
+            if (widget.suspend) ...[
+              const SizedBox(height: 16),
+              TextFormField(
+                key: const ValueKey('suspension-reason-field'),
+                controller: _reason,
+                enabled: !_saving,
+                minLines: 2,
+                maxLines: 4,
+                maxLength: 300,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
+                decoration: const InputDecoration(
+                  labelText: 'Reason for suspension',
+                  alignLabelWithHint: true,
+                  border: OutlineInputBorder(),
+                  errorMaxLines: 3,
+                ),
+                validator: (value) => (value ?? '').trim().isEmpty
+                    ? 'Enter a reason for the vendor.'
+                    : null,
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                key: const ValueKey('suspension-error'),
+                style: const TextStyle(color: _red),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('confirm-suspension'),
+          onPressed: _saving ? null : _submit,
+          style: widget.suspend
+              ? FilledButton.styleFrom(backgroundColor: _red)
+              : null,
+          child: _saving
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(widget.suspend ? 'Suspend' : 'Reactivate'),
         ),
       ],
     ),

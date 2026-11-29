@@ -111,7 +111,7 @@ Deno.serve(async (request: Request) => {
   const business = escapeHtml(application.business_name);
   const decisionText = approved
     ? `<p>Your application for <strong>${business}</strong> has been approved. Your vendor account is active, and you can now sign in to the What2Eat vendor dashboard.</p>`
-    : `<p>Your application for <strong>${business}</strong> was not approved.</p><p><strong>Reason:</strong> ${escapeHtml(application.rejection_reason || 'Please contact What2Eat for more information.')}</p>`;
+    : `<p>Your application for <strong>${business}</strong> was not approved.</p><p><strong>Reason:</strong> ${escapeHtml(application.rejection_reason || 'Please contact What2Eat for more information.')}</p><p>Sign in to the What2Eat app to see which documents need fixing, then resubmit your application for another review.</p>`;
   const resendResponse = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
