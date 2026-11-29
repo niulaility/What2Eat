@@ -11,6 +11,7 @@ import 'admin_accounts_page.dart';
 import 'admin_accounts_repository.dart';
 import 'admin_reviews_page.dart';
 import 'admin_universities_page.dart';
+import 'admin_universities_repository.dart';
 
 const _cream = Color(0xFFFFFCF5);
 const _ink = Color(0xFF253729);
@@ -27,11 +28,13 @@ class AdminDashboardPage extends StatefulWidget {
     this.profileRepository,
     this.applicationRepository,
     this.accountsRepository,
+    this.universitiesRepository,
   });
   final String name;
   final ProfileRepository? profileRepository;
   final VendorApplicationRepository? applicationRepository;
   final AdminAccountsRepository? accountsRepository;
+  final AdminUniversitiesRepository? universitiesRepository;
 
   @override
   State<AdminDashboardPage> createState() => _AdminDashboardPageState();
@@ -42,9 +45,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   bool _expanded = false;
   int _selectedTab = 0;
   final _scroll = ScrollController();
-  final _universities = ValueNotifier<List<String>>(
-    List.of(sampleUniversityNames),
-  );
   late final VendorApplicationRepository _applicationRepository =
       widget.applicationRepository ?? SupabaseVendorApplicationRepository();
   late Future<List<VendorApplication>> _applications = _applicationRepository
@@ -107,7 +107,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   @override
   void dispose() {
     _scroll.dispose();
-    _universities.dispose();
     super.dispose();
   }
 
@@ -251,7 +250,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                           repository: _accountsRepository,
                         )
                       else if (_selectedTab == 3)
-                        AdminUniversitiesPage(universities: _universities)
+                        AdminUniversitiesPage(
+                          repository: widget.universitiesRepository,
+                        )
                       else ...[
                         Text.rich(
                           TextSpan(

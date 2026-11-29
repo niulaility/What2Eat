@@ -72,6 +72,16 @@ Widget dismissKeyboardOnTapOutside(BuildContext context, Widget? child) =>
 final keyboardDismissingScrollBehavior = const MaterialScrollBehavior()
     .copyWith(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag);
 
+/// Opening a page or dialog closes the keyboard, so closing it again does
+/// not put the cursor back in the field underneath and pop the keyboard
+/// up. Fields in the new page that ask for focus still get it.
+class KeyboardClosingObserver extends NavigatorObserver {
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (previousRoute != null) FocusManager.instance.primaryFocus?.unfocus();
+  }
+}
+
 class What2EatStarter extends StatelessWidget {
   const What2EatStarter({super.key});
   @override
@@ -81,6 +91,7 @@ class What2EatStarter extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         builder: dismissKeyboardOnTapOutside,
         scrollBehavior: keyboardDismissingScrollBehavior,
+        navigatorObservers: [KeyboardClosingObserver()],
         theme: ThemeData(
           useMaterial3: true,
           scaffoldBackgroundColor: const Color(0xFFFFFCF5),

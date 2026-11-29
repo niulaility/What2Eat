@@ -19,6 +19,7 @@ Future<void> openDashboard(
   SampleProfileRepository? repository,
   FakeVendorApplicationRepository? applications,
   FakeAdminAccountsRepository? accounts,
+  FakeAdminUniversitiesRepository? universities,
 }) async {
   tester.view.physicalSize = Size(width, 891);
   tester.view.devicePixelRatio = 1;
@@ -37,6 +38,8 @@ Future<void> openDashboard(
         applicationRepository:
             applications ?? FakeVendorApplicationRepository(),
         accountsRepository: accounts ?? FakeAdminAccountsRepository(),
+        universitiesRepository:
+            universities ?? FakeAdminUniversitiesRepository(),
       ),
     ),
   );

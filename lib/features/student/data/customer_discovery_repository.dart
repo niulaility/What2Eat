@@ -144,7 +144,13 @@ class CustomerDiscoveryRepository {
       vendorRows: vendorRows as List<dynamic>,
     );
 
-    if (!hasCustomerRow && universities.isNotEmpty) {
+    // A university the admin no longer offers can't be selected; fall back
+    // to the first offered one so the student can pick again.
+    final noLongerOffered =
+        defaultUniId != null &&
+        !universities.any((uni) => uni.id == defaultUniId);
+    if (noLongerOffered) defaultUniId = null;
+    if ((!hasCustomerRow || noLongerOffered) && universities.isNotEmpty) {
       defaultUniId ??= universities.first.id;
     }
 
