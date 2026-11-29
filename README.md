@@ -34,7 +34,8 @@ Storage and Edge Functions).
   them with a reason; the applicant is emailed the decision
 - Suspend an approved vendor with a reason, and reactivate them later
 - See each application's full status history
-- Manage accounts and supported universities *(in progress: preview screens)*
+- View every registered student and vendor account, with search and details
+- Manage supported universities *(in progress: preview screen)*
 
 ## Tech stack
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:what2eat_starter/features/admin/admin_accounts_page.dart';
 import 'package:what2eat_starter/features/admin/admin_dashboard_page.dart';
 import 'package:what2eat_starter/features/admin/vendor_application_details_page.dart';
 import 'package:what2eat_starter/features/admin/vendor_application_repository.dart';
@@ -17,6 +18,7 @@ Future<void> openDashboard(
   double scale = 1,
   SampleProfileRepository? repository,
   FakeVendorApplicationRepository? applications,
+  FakeAdminAccountsRepository? accounts,
 }) async {
   tester.view.physicalSize = Size(width, 891);
   tester.view.devicePixelRatio = 1;
@@ -34,6 +36,7 @@ Future<void> openDashboard(
         profileRepository: repository,
         applicationRepository:
             applications ?? FakeVendorApplicationRepository(),
+        accountsRepository: accounts ?? FakeAdminAccountsRepository(),
       ),
     ),
   );
@@ -72,25 +75,29 @@ void main() {
     },
   );
 
-  testWidgets('Account tabs and search separate customers from vendors', (
+  testWidgets('Accounts list students and vendors with search and counts', (
     tester,
   ) async {
     await openDashboard(tester);
     await tester.tap(find.byKey(const ValueKey('admin-tab-Accounts')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('account-C001')), findsOneWidget);
-    expect(find.byKey(const ValueKey('account-V001')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('accounts-filter-Vendor')));
+    expect(find.text('Students (2)'), findsOneWidget);
+    expect(find.text('Vendors (2)'), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-s-sarah')), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-v-active')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('accounts-filter-vendor')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('account-C001')), findsNothing);
-    expect(find.byKey(const ValueKey('account-V001')), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-s-sarah')), findsNothing);
+    expect(find.text('Application pending'), findsOneWidget);
+    expect(find.text('Active'), findsOneWidget);
+    // Vendors can be found by business name.
     await tester.enterText(
       find.byKey(const ValueKey('account-search')),
-      'morning',
+      'mama siti',
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('account-V002')), findsOneWidget);
-    expect(find.byKey(const ValueKey('account-V001')), findsNothing);
+    expect(find.byKey(const ValueKey('account-v-active')), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-v-pending')), findsNothing);
     await tester.enterText(
       find.byKey(const ValueKey('account-search')),
       'no matches',
@@ -100,6 +107,61 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('admin-tab-Home')));
     await tester.pumpAndSettle();
     expect(find.text('Welcome back, Admin! 👋'), findsOneWidget);
+  });
+
+  testWidgets('Account details show the student and vendor information', (
+    tester,
+  ) async {
+    await openDashboard(tester);
+    await tester.tap(find.byKey(const ValueKey('admin-tab-Accounts')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('account-s-ryan')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountDetailsPage), findsOneWidget);
+    expect(find.text('s-ryan@example.test'), findsOneWidget);
+    expect(find.text('Not chosen'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('accounts-filter-vendor')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('account-v-pending')));
+    await tester.pumpAndSettle();
+    expect(find.text('Laksa House'), findsOneWidget);
+    expect(find.text('Pending review'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Home shows the two newest accounts from the database', (
+    tester,
+  ) async {
+    await openDashboard(tester);
+    final panel = find.byKey(const ValueKey('new-accounts-panel'));
+    await tester.ensureVisible(panel);
+    expect(
+      find.descendant(of: panel, matching: find.text('Hana Vendor')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: panel, matching: find.text('Sarah Lim')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: panel, matching: find.text('Siti Aminah')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('Account load errors can be retried', (tester) async {
+    final accounts = FakeAdminAccountsRepository()
+      ..failure = const VendorApplicationFailure('Accounts offline.');
+    await openDashboard(tester, accounts: accounts);
+    await tester.tap(find.byKey(const ValueKey('admin-tab-Accounts')));
+    await tester.pumpAndSettle();
+    expect(find.text('Accounts offline.'), findsOneWidget);
+    accounts.failure = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('account-s-sarah')), findsOneWidget);
   });
 
   for (final size in [(320.0, 1.0), (320.0, 1.6), (411.0, 1.4), (900.0, 1.0)]) {

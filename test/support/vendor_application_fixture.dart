@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:what2eat_starter/features/admin/admin_accounts_repository.dart';
 import 'package:what2eat_starter/features/admin/vendor_application_repository.dart';
 import 'package:what2eat_starter/features/authentication/vendor_application_status_repository.dart';
 import 'package:what2eat_starter/features/profile/user_profile.dart';
@@ -268,4 +269,67 @@ class FakeVendorSelfRepository implements VendorSelfRepository {
 
   @override
   Future<void> signOut() async => signOuts++;
+}
+
+RegisteredAccount sampleAccount(
+  String id, {
+  AccountRole role = AccountRole.student,
+  String name = 'Sample User',
+  int day = 20,
+  bool isActive = true,
+  String? university = 'Universiti Teknologi Malaysia',
+  String? businessName,
+  ApplicationReviewStatus? applicationStatus,
+  bool vendorActive = false,
+}) => RegisteredAccount(
+  id: id,
+  role: role,
+  name: name,
+  username: 'user_$id',
+  email: '$id@example.test',
+  phone: '0123456789',
+  joinedAt: DateTime(2026, 11, day, 10),
+  isActive: isActive,
+  university: role == AccountRole.student ? university : null,
+  businessName: businessName,
+  applicationStatus: applicationStatus,
+  vendorActive: vendorActive,
+);
+
+/// Newest first, as the repository returns them.
+final sampleAccounts = [
+  sampleAccount(
+    'v-pending',
+    role: AccountRole.vendor,
+    name: 'Hana Vendor',
+    day: 28,
+    businessName: 'Laksa House',
+    applicationStatus: ApplicationReviewStatus.pending,
+  ),
+  sampleAccount('s-sarah', name: 'Sarah Lim', day: 23),
+  sampleAccount(
+    'v-active',
+    role: AccountRole.vendor,
+    name: 'Siti Aminah',
+    day: 21,
+    businessName: 'Mama Siti Kitchen',
+    applicationStatus: ApplicationReviewStatus.approved,
+    vendorActive: true,
+  ),
+  sampleAccount('s-ryan', name: 'Ryan Lee', day: 19, university: null),
+];
+
+class FakeAdminAccountsRepository implements AdminAccountsRepository {
+  FakeAdminAccountsRepository([List<RegisteredAccount>? accounts])
+    : accounts = accounts ?? sampleAccounts;
+  List<RegisteredAccount> accounts;
+  Object? failure;
+  int loads = 0;
+
+  @override
+  Future<List<RegisteredAccount>> loadAccounts() async {
+    loads++;
+    if (failure != null) throw failure!;
+    return accounts;
+  }
 }
