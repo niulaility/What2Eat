@@ -8,6 +8,7 @@ import '../../shared/widgets/dashboard_backdrop.dart';
 import 'vendor_application_details_page.dart';
 import 'vendor_application_repository.dart';
 import 'admin_accounts_page.dart';
+import 'admin_accounts_repository.dart';
 import 'admin_reviews_page.dart';
 import 'admin_universities_page.dart';
 
@@ -25,10 +26,12 @@ class AdminDashboardPage extends StatefulWidget {
     required this.name,
     this.profileRepository,
     this.applicationRepository,
+    this.accountsRepository,
   });
   final String name;
   final ProfileRepository? profileRepository;
   final VendorApplicationRepository? applicationRepository;
+  final AdminAccountsRepository? accountsRepository;
 
   @override
   State<AdminDashboardPage> createState() => _AdminDashboardPageState();
@@ -47,6 +50,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   late Future<List<VendorApplication>> _applications = _applicationRepository
       .loadApplications();
 
+  late final AdminAccountsRepository _accountsRepository =
+      widget.accountsRepository ?? SupabaseAdminAccountsRepository();
+  late Future<List<RegisteredAccount>> _accounts = _accountsRepository
+      .loadAccounts();
+
   Future<void> _reloadApplications() {
     final next = _applicationRepository.loadApplications();
     setState(() {
@@ -54,6 +62,18 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     });
     return next.then((_) {}, onError: (_) {});
   }
+
+  Future<void> _reloadAccounts() {
+    final next = _accountsRepository.loadAccounts();
+    setState(() {
+      _accounts = next;
+    });
+    return next.then((_) {}, onError: (_) {});
+  }
+
+  /// Pull to refresh: applications and accounts together.
+  Future<void> _reloadAll() =>
+      Future.wait([_reloadApplications(), _reloadAccounts()]);
 
   Future<void> _openApplication(VendorApplication application) async {
     // A non-null result is the confirmation of a saved review decision.
@@ -206,7 +226,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         painter: DashboardBackdrop(),
         child: SizedBox.expand(
           child: RefreshIndicator(
-            onRefresh: _reloadApplications,
+            onRefresh: _reloadAll,
             child: SingleChildScrollView(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
@@ -225,7 +245,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                           onRetry: _reloadApplications,
                         )
                       else if (_selectedTab == 2)
-                        const AdminAccountsPage()
+                        AdminAccountsPage(
+                          accounts: _accounts,
+                          onRetry: _reloadAccounts,
+                        )
                       else if (_selectedTab == 3)
                         AdminUniversitiesPage(universities: _universities)
                       else ...[
@@ -293,14 +316,46 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                                 style: _text(21, weight: FontWeight.w600),
                               ),
                               const SizedBox(height: 16),
-                              for (final account in accountPreviews.take(2))
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: AdminAccountCard(
-                                    account: account,
-                                    compact: true,
-                                  ),
+                              AccountsLoader(
+                                accounts: _accounts,
+                                onRetry: _reloadAccounts,
+                                builder: (accounts) => Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (accounts.isEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 12,
+                                        ),
+                                        child: Text(
+                                          'No accounts have been registered yet.',
+                                          textAlign: TextAlign.center,
+                                          style: _text(15, color: _muted),
+                                        ),
+                                      ),
+                                    for (final account in accounts.take(2))
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 12,
+                                        ),
+                                        child: AdminAccountCard(
+                                          account: account,
+                                          compact: true,
+                                          onTap: () => Navigator.of(context)
+                                              .push<void>(
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      AccountDetailsPage(
+                                                        account: account,
+                                                      ),
+                                                ),
+                                              ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
+                              ),
                               TextButton.icon(
                                 onPressed: () => _selectTab(2),
                                 icon: const Icon(Icons.people_outline),
@@ -308,12 +363,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(height: 24),
-                        Text(
-                          'Account list · Sample interface preview',
-                          textAlign: TextAlign.center,
-                          style: _text(12, color: _muted),
                         ),
                       ],
                     ],
