@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:what2eat_starter/features/admin/admin_accounts_repository.dart';
+import 'package:what2eat_starter/features/admin/admin_universities_repository.dart';
 import 'package:what2eat_starter/features/admin/vendor_application_repository.dart';
 import 'package:what2eat_starter/features/authentication/vendor_application_status_repository.dart';
 import 'package:what2eat_starter/features/profile/user_profile.dart';
@@ -358,6 +359,101 @@ class FakeAdminAccountsRepository implements AdminAccountsRepository {
                 applicationStatus: a.applicationStatus,
                 vendorActive: a.vendorActive,
               ),
+    ];
+  }
+}
+
+final sampleUniversities = [
+  const ManagedUniversity(
+    id: 'u-utm',
+    code: 'utm',
+    name: 'Universiti Teknologi Malaysia',
+    state: 'Johor',
+    students: 2,
+    vendors: 3,
+  ),
+  const ManagedUniversity(
+    id: 'u-usm',
+    code: 'usm',
+    name: 'Universiti Sains Malaysia',
+    state: 'Penang',
+  ),
+  const ManagedUniversity(
+    id: 'u-old',
+    code: 'old',
+    name: 'Old Campus College',
+    isActive: false,
+  ),
+  const ManagedUniversity(
+    id: 'u-other',
+    code: 'other',
+    name: 'Other university',
+    vendors: 1,
+  ),
+];
+
+class FakeAdminUniversitiesRepository implements AdminUniversitiesRepository {
+  FakeAdminUniversitiesRepository([List<ManagedUniversity>? universities])
+    : universities = universities ?? sampleUniversities;
+  List<ManagedUniversity> universities;
+  Object? failure, saveFailure;
+  final added = <UniversityDraft>[];
+  final updated = <(String, UniversityDraft)>[];
+  final toggled = <(String, bool)>[];
+  final deleted = <String>[];
+
+  @override
+  Future<List<ManagedUniversity>> loadUniversities() async {
+    if (failure != null) throw failure!;
+    return universities;
+  }
+
+  @override
+  Future<void> addUniversity(UniversityDraft draft) async {
+    if (saveFailure != null) throw saveFailure!;
+    added.add(draft);
+    universities = [
+      ...universities,
+      ManagedUniversity(
+        id: 'u-${draft.code}',
+        code: draft.code,
+        name: draft.name,
+        state: draft.state,
+      ),
+    ];
+  }
+
+  @override
+  Future<void> updateUniversity(String id, UniversityDraft draft) async {
+    if (saveFailure != null) throw saveFailure!;
+    updated.add((id, draft));
+  }
+
+  @override
+  Future<void> setActive(String id, {required bool active}) async {
+    toggled.add((id, active));
+    universities = [
+      for (final u in universities)
+        u.id != id
+            ? u
+            : ManagedUniversity(
+                id: u.id,
+                code: u.code,
+                name: u.name,
+                state: u.state,
+                isActive: active,
+                students: u.students,
+                vendors: u.vendors,
+              ),
+    ];
+  }
+
+  @override
+  Future<void> deleteUniversity(String id) async {
+    deleted.add(id);
+    universities = [
+      for (final u in universities)
+        if (u.id != id) u,
     ];
   }
 }

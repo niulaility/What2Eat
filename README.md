@@ -37,7 +37,9 @@ Storage and Edge Functions).
 - View every registered student and vendor account, with search and details
 - Suspend an account with a reason, or reactivate it; suspended users cannot
   sign in or send messages, and a suspended vendor is hidden from students
-- Manage supported universities *(in progress: preview screen)*
+- Add, edit and turn off supported universities; unused ones can be deleted,
+  while ones in use can only be turned off so existing students and vendors
+  keep them
 
 ## Tech stack
 

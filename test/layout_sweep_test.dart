@@ -121,6 +121,61 @@ void main() {
     expect(tester.testTextInput.isVisible, isFalse);
   });
 
+  testWidgets('Closing a dialog does not reopen the keyboard', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [KeyboardClosingObserver()],
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Column(
+              children: [
+                const TextField(key: ValueKey('search')),
+                TextButton(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (dialogContext) => AlertDialog(
+                      content: const TextField(
+                        key: ValueKey('dialog-field'),
+                        autofocus: true,
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogContext),
+                          child: const Text('Close'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  child: const Text('Open'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('search')));
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    // A field in the dialog that asks for focus still gets it.
+    final dialogField = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byKey(const ValueKey('dialog-field')),
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(dialogField.focusNode.hasFocus, isTrue);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(
+      FocusManager.instance.primaryFocus?.context?.widget,
+      isNot(isA<EditableText>()),
+    );
+  });
+
   testWidgets('Dragging a list closes the keyboard', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
