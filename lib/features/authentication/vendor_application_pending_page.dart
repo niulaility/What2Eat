@@ -57,11 +57,16 @@ class VendorApplicationPendingPage extends StatelessWidget {
                             Icon(Icons.hourglass_top_rounded,
                                 size: 18, color: Color(0xFF765D12)),
                             SizedBox(width: 8),
-                            Text(
-                              'Awaiting admin approval',
-                              style: TextStyle(
-                                color: Color(0xFF765D12),
-                                fontWeight: FontWeight.w700,
+                            // Wraps at large text sizes instead of
+                            // running out of the pill.
+                            Flexible(
+                              child: Text(
+                                'Awaiting admin approval',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Color(0xFF765D12),
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],
@@ -121,7 +126,7 @@ class VendorApplicationPendingPage extends StatelessWidget {
                             icon: Icons.mail_outline,
                             title: 'If rejected',
                             text:
-                                'You will not be able to sign in as a vendor. Contact the team if you need to submit a corrected application.',
+                                'We’ll email you the reason. Sign in to see what needs fixing, then resubmit your application.',
                           ),
                         ],
                       ),

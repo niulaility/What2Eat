@@ -248,6 +248,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                         AdminAccountsPage(
                           accounts: _accounts,
                           onRetry: _reloadAccounts,
+                          repository: _accountsRepository,
                         )
                       else if (_selectedTab == 3)
                         AdminUniversitiesPage(universities: _universities)
@@ -342,15 +343,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                                         child: AdminAccountCard(
                                           account: account,
                                           compact: true,
-                                          onTap: () => Navigator.of(context)
-                                              .push<void>(
-                                                MaterialPageRoute(
-                                                  builder: (_) =>
-                                                      AccountDetailsPage(
-                                                        account: account,
-                                                      ),
-                                                ),
-                                              ),
+                                          onTap: () => openAccountDetails(
+                                            context,
+                                            account,
+                                            _accountsRepository,
+                                            _reloadAccounts,
+                                          ),
                                         ),
                                       ),
                                   ],

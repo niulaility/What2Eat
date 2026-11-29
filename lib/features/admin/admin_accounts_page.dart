@@ -69,9 +69,13 @@ class AdminAccountsPage extends StatefulWidget {
     super.key,
     required this.accounts,
     required this.onRetry,
+    this.repository,
   });
   final Future<List<RegisteredAccount>> accounts;
+
+  /// Reloads the accounts (also used after a suspension change).
   final VoidCallback onRetry;
+  final AdminAccountsRepository? repository;
   @override
   State<AdminAccountsPage> createState() => _AdminAccountsPageState();
 }
@@ -163,10 +167,11 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
             padding: const EdgeInsets.only(bottom: 12),
             child: AdminAccountCard(
               account: account,
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => AccountDetailsPage(account: account),
-                ),
+              onTap: () => openAccountDetails(
+                context,
+                account,
+                widget.repository,
+                widget.onRetry,
               ),
             ),
           ),
@@ -323,15 +328,91 @@ class AdminAccountCard extends StatelessWidget {
   }
 }
 
-/// Read-only details of one registered account.
+/// Opens [account]'s details. When a suspension change is saved, shows its
+/// confirmation and calls [onChanged] so the lists refresh.
+Future<void> openAccountDetails(
+  BuildContext context,
+  RegisteredAccount account,
+  AdminAccountsRepository? repository,
+  VoidCallback onChanged,
+) async {
+  final message = await Navigator.of(context).push<String>(
+    MaterialPageRoute(
+      builder: (_) =>
+          AccountDetailsPage(account: account, repository: repository),
+    ),
+  );
+  if (message == null || !context.mounted) return;
+  onChanged();
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+}
+
+/// Details of one registered account, with suspend / reactivate when a
+/// [repository] is given. Pops with a confirmation message once changed.
 class AccountDetailsPage extends StatelessWidget {
-  const AccountDetailsPage({super.key, required this.account});
+  const AccountDetailsPage({super.key, required this.account, this.repository});
   final RegisteredAccount account;
+  final AdminAccountsRepository? repository;
+
+  Future<void> _change(BuildContext context, bool suspend) async {
+    final message = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _AccountSuspensionDialog(
+        suspend: suspend,
+        account: account,
+        repository: repository!,
+      ),
+    );
+    if (message != null && context.mounted) {
+      Navigator.of(context).pop(message);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final vendor = account.role == AccountRole.vendor;
     return Scaffold(
+      bottomNavigationBar: repository == null
+          ? null
+          : Material(
+              color: _cream,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                  child: account.isActive
+                      ? OutlinedButton.icon(
+                          key: const ValueKey('suspend-account'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(52),
+                            foregroundColor: _red,
+                            side: const BorderSide(color: _red),
+                          ),
+                          onPressed: () => _change(context, true),
+                          icon: const Icon(Icons.block),
+                          label: const Text(
+                            'Suspend account',
+                            style: TextStyle(fontSize: 16),
+                          ),
+                        )
+                      : FilledButton.icon(
+                          key: const ValueKey('reactivate-account'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(52),
+                          ),
+                          onPressed: () => _change(context, false),
+                          icon: const Icon(Icons.play_circle_outline),
+                          label: const Text(
+                            'Reactivate account',
+                            style: TextStyle(fontSize: 16),
+                          ),
+                        ),
+                ),
+              ),
+            ),
       backgroundColor: _cream,
       appBar: AppBar(
         backgroundColor: _cream,
@@ -378,10 +459,18 @@ class AccountDetailsPage extends StatelessWidget {
                     alignment: Alignment.centerLeft,
                     child: _StatusBadge(account),
                   ),
-                  if (!account.isActive &&
-                      (account.suspensionReason ?? '').isNotEmpty) ...[
+                  if (!account.isActive) ...[
                     const SizedBox(height: 8),
-                    Text('Reason: ${account.suspensionReason}'),
+                    Text(
+                      [
+                        if (account.suspendedAt != null)
+                          'Suspended ${formatApplicationDate(account.suspendedAt!)}',
+                        if ((account.suspensionReason ?? '').isNotEmpty)
+                          'Reason: ${account.suspensionReason}',
+                      ].join('\n'),
+                      key: const ValueKey('account-suspension-reason'),
+                      style: const TextStyle(color: _red),
+                    ),
                   ],
                   const SizedBox(height: 20),
                   _Field('Role', vendor ? 'Vendor' : 'Student'),
@@ -435,4 +524,148 @@ class _Field extends StatelessWidget {
       ],
     ),
   );
+}
+
+const _red = Color(0xFFAC3530);
+
+/// Suspends (reason required) or reactivates an account. Pops with the
+/// confirmation message once saved.
+class _AccountSuspensionDialog extends StatefulWidget {
+  const _AccountSuspensionDialog({
+    required this.suspend,
+    required this.account,
+    required this.repository,
+  });
+  final bool suspend;
+  final RegisteredAccount account;
+  final AdminAccountsRepository repository;
+  @override
+  State<_AccountSuspensionDialog> createState() =>
+      _AccountSuspensionDialogState();
+}
+
+class _AccountSuspensionDialogState extends State<_AccountSuspensionDialog> {
+  final _form = GlobalKey<FormState>();
+  final _reason = TextEditingController();
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.repository.setSuspended(
+        widget.account.id,
+        suspended: widget.suspend,
+        reason: _reason.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(
+        widget.suspend
+            ? '${widget.account.name} was suspended.'
+            : '${widget.account.name} was reactivated.',
+      );
+    } on VendorApplicationFailure catch (failure) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = failure.message;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vendor = widget.account.role == AccountRole.vendor;
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text(
+          widget.suspend ? 'Suspend account?' : 'Reactivate account?',
+        ),
+        scrollable: true,
+        content: Form(
+          key: _form,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                widget.account.name,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              Text(widget.account.email),
+              const SizedBox(height: 12),
+              Text(
+                widget.suspend
+                    ? 'They will not be able to sign in or send messages'
+                          '${vendor ? ', and their business will be hidden from students' : ''}. '
+                          'They see this reason when they try to sign in.'
+                    : 'They will be able to sign in and use What2Eat again.',
+              ),
+              if (widget.suspend) ...[
+                const SizedBox(height: 16),
+                TextFormField(
+                  key: const ValueKey('account-suspension-field'),
+                  controller: _reason,
+                  enabled: !_saving,
+                  minLines: 2,
+                  maxLines: 4,
+                  maxLength: 300,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  decoration: const InputDecoration(
+                    labelText: 'Reason for suspension',
+                    alignLabelWithHint: true,
+                    border: OutlineInputBorder(),
+                    errorMaxLines: 3,
+                  ),
+                  validator: (value) => (value ?? '').trim().isEmpty
+                      ? 'Enter a reason for the user.'
+                      : null,
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  key: const ValueKey('account-suspension-error'),
+                  style: const TextStyle(color: _red),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-account-suspension'),
+            onPressed: _saving ? null : _submit,
+            style: widget.suspend
+                ? FilledButton.styleFrom(backgroundColor: _red)
+                : null,
+            child: _saving
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(widget.suspend ? 'Suspend' : 'Reactivate'),
+          ),
+        ],
+      ),
+    );
+  }
 }

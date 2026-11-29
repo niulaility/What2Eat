@@ -111,6 +111,14 @@ http.Response? identityResponse(
   ChatRole role = ChatRole.customer,
   bool active = true,
 }) {
+  // Other participants' names come from this limited function.
+  if (request.url.path.endsWith('/rpc/chat_participant_profiles')) {
+    final ids = (jsonDecode(request.body)['p_ids'] as List).cast<String>();
+    return jsonResponse([
+      for (final id in ids)
+        {'id': id, 'full_name': 'Ali', 'username': 'ali', 'is_active': true},
+    ]);
+  }
   if (request.url.path.endsWith('/profiles')) {
     return jsonResponse({
       'id': role == ChatRole.customer ? chatCustomer : chatVendorUser,
@@ -178,6 +186,25 @@ void main() {
       );
     });
   }
+
+  test('Vendors get customer names without reading their profiles', () async {
+    final selects = <String>[];
+    var lookups = 0;
+    final client = await testClient((request) async {
+      if (request.url.path.endsWith('/rpc/chat_participant_profiles')) {
+        lookups++;
+      }
+      final identity = identityResponse(request, role: ChatRole.vendor);
+      if (identity != null) return identity;
+      selects.add(request.url.queryParameters['select'] ?? '');
+      // The server no longer embeds the customer's profile.
+      return jsonResponse([threadRow()..remove('customer')]);
+    }, role: ChatRole.vendor);
+    final rows = await SupabaseMessagingRepository(client).conversations();
+    expect(rows.single.name, 'Ali');
+    expect(lookups, 1);
+    expect(selects.single, isNot(contains('profiles')));
+  });
 
   test(
     'Forged conversation data does not bypass client participant checks',

@@ -28,8 +28,28 @@ class SupabaseMessagingRepository implements MessagingRepository {
   static const pageSize = 40;
   static const _columns =
       'id,customer_id,vendor_id,last_message_at,'
-      'vendor:vendors!conversations_vendor_id_fkey(id,user_id,business_name,status,is_active),'
-      'customer:profiles!conversations_customer_id_fkey(id,full_name,username,is_active)';
+      'vendor:vendors!conversations_vendor_id_fkey(id,user_id,business_name,status,is_active)';
+
+  /// Adds each conversation's customer name and status. Profiles are
+  /// private, so names come from a function limited to the caller's own
+  /// conversations (never email or phone).
+  Future<List<Map<String, dynamic>>> _withCustomers(
+    List<Map<String, dynamic>> rows,
+  ) async {
+    final ids = {for (final row in rows) row['customer_id'] as String};
+    if (ids.isEmpty) return rows;
+    final profiles = await client.rpc(
+      'chat_participant_profiles',
+      params: {'p_ids': ids.toList()},
+    );
+    final byId = {
+      for (final p in profiles as List)
+        (p as Map)['id'] as String: Map<String, dynamic>.from(p),
+    };
+    return [
+      for (final row in rows) {...row, 'customer': byId[row['customer_id']]},
+    ];
+  }
 
   String get _userId =>
       client.auth.currentUser?.id ??
@@ -182,7 +202,10 @@ class SupabaseMessagingRepository implements MessagingRepository {
     if (_userId != user.userId) {
       throw const ChatFailure('Your account has changed. Reopen messages.');
     }
-    return rows.map((row) => _fromRow(row, user)).toList();
+    final withCustomers = await _withCustomers([
+      for (final row in rows) Map<String, dynamic>.from(row),
+    ]);
+    return withCustomers.map((row) => _fromRow(row, user)).toList();
   });
 
   @override
@@ -200,7 +223,8 @@ class SupabaseMessagingRepository implements MessagingRepository {
     if (_userId != user.userId) {
       throw const ChatFailure('Your account has changed. Reopen messages.');
     }
-    return _fromRow(row, user);
+    final withCustomer = await _withCustomers([row]);
+    return _fromRow(withCustomer.single, user);
   });
 
   @override

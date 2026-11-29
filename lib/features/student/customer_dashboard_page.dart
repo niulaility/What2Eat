@@ -1071,12 +1071,17 @@ class _VendorDiscoveryCard extends StatelessWidget {
             color: dimmed ? colors!.foreground : What2EatTheme.forestGreen,
           ),
           const SizedBox(width: 5),
-          Text(
-            status == null ? session.name : '${session.name} · ${status.label}',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: colors?.foreground ?? What2EatTheme.darkGreenText,
+          // Wraps inside the chip at large text sizes instead of overflowing.
+          Flexible(
+            child: Text(
+              status == null
+                  ? session.name
+                  : '${session.name} · ${status.label}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: colors?.foreground ?? What2EatTheme.darkGreenText,
+              ),
             ),
           ),
         ],

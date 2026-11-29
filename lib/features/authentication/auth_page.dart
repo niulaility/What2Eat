@@ -96,16 +96,15 @@ class _AuthPageState extends State<AuthPage> {
     setState(() => isRegistering = true);
     try {
       final client = Supabase.instance.client;
-      final existingEmail = await client.rpc(
-        'get_email_by_username',
+      // Only says whether the username is free; never reveals an email.
+      final available = await client.rpc(
+        'is_username_available',
         params: {'p_username': studentUsername.text.trim()},
       );
       final email = studentEmail.text.trim().toLowerCase();
-      if (existingEmail is String && existingEmail.isNotEmpty) {
+      if (available != true) {
         if (mounted) {
-          preview(existingEmail.toLowerCase() == email
-              ? 'An account already uses this email. Please sign in.'
-              : 'That username is already taken. Choose another one.');
+          preview('That username is already taken. Choose another one.');
         }
         return;
       }
@@ -176,26 +175,41 @@ class _AuthPageState extends State<AuthPage> {
     setState(() => isSigningIn = true);
 
     try {
-      String email = identifier;
-
-      // If username entered, resolve to email via SECURITY DEFINER RPC
-      if (!identifier.contains('@')) {
-        final result = await Supabase.instance.client
-            .rpc('get_email_by_username', params: {'p_username': identifier});
-
-        if (result == null || (result as String).isEmpty) {
-          throw const AuthException('No account found with this username.');
+      final User? user;
+      if (identifier.contains('@')) {
+        final response =
+            await Supabase.instance.client.auth.signInWithPassword(
+          email: identifier,
+          password: password,
+        );
+        user = response.user;
+      } else {
+        // Username sign-in runs on the server so the account's email
+        // address is never sent to the app.
+        Object? data;
+        try {
+          final response = await Supabase.instance.client.functions.invoke(
+            'sign-in-with-username',
+            body: {'username': identifier, 'password': password},
+          );
+          data = response.data;
+        } on FunctionException catch (error) {
+          // Wrong details, suspension and similar come back as an error
+          // status with a message for the user.
+          data = error.details;
         }
-        email = result as String;
+        final refreshToken = data is Map ? data['refresh_token'] : null;
+        if (refreshToken is! String || refreshToken.isEmpty) {
+          throw AuthException(
+            data is Map && data['error'] is String
+                ? data['error'] as String
+                : 'Sign in failed. Please try again.',
+          );
+        }
+        final session =
+            await Supabase.instance.client.auth.setSession(refreshToken);
+        user = session.user;
       }
-
-      // Authenticate
-      final response = await Supabase.instance.client.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
-
-      final user = response.user;
       if (user == null) {
         throw const AuthException('Sign in failed. Please try again.');
       }
@@ -1111,7 +1125,7 @@ class _AuthPageState extends State<AuthPage> {
           minimumSize: const Size(0, 40),
         ),
         onPressed: () =>
-            preview('$title is not available in this interface preview.'),
+            preview('The $title will be published soon.'),
         child: Text(
           title,
           style: const TextStyle(
