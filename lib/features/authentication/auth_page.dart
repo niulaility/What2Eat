@@ -1,3 +1,4 @@
+import 'vendor_application_status_page.dart';
 import 'vendor_registration_page.dart';
 import 'registration_success_page.dart';
 
@@ -224,12 +225,25 @@ class _AuthPageState extends State<AuthPage> {
           }
           return;
         }
-        if (application['status'] != 'approved' ||
-            application['is_active'] != true) {
+        // Pending and rejected vendors stay signed in to see their
+        // application status and, if rejected, fix and resubmit it.
+        if (application['status'] == 'pending' ||
+            application['status'] == 'rejected') {
+          if (!mounted) return;
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute<void>(
+              builder: (_) => const VendorApplicationStatusPage(),
+            ),
+            (route) => false,
+          );
+          return;
+        }
+        // Suspended vendors are normally refused a session by the server.
+        if (application['is_active'] != true) {
           await Supabase.instance.client.auth.signOut();
           if (mounted) {
             preview(
-                'Your vendor application is being reviewed by an administrator. You can sign in after it is approved.');
+                'Your vendor account is suspended. Please contact What2Eat for assistance.');
           }
           return;
         }
@@ -258,17 +272,8 @@ class _AuthPageState extends State<AuthPage> {
       );
     } on AuthException catch (e) {
       if (mounted) {
-        final detail = e.message.toLowerCase();
-        if (detail.contains('vendor application was rejected')) {
-          preview(
-              'Your vendor application was rejected. Please contact What2Eat for assistance.');
-        } else if (detail.contains('awaiting administrator approval') ||
-            detail.contains('vendor application is awaiting')) {
-          preview(
-              'Your vendor application is being reviewed by an administrator. You can sign in after it is approved.');
-        } else {
-          preview(e.message);
-        }
+        // Includes the server's suspension message for suspended vendors.
+        preview(e.message);
       }
     } catch (e) {
       if (mounted) preview('Sign in failed: ${e.toString()}');

@@ -1,4 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:what2eat_starter/features/admin/vendor_application_repository.dart';
+import 'package:what2eat_starter/features/authentication/vendor_application_status_repository.dart';
+import 'package:what2eat_starter/features/profile/user_profile.dart';
 
 VendorApplication sampleApplication(
   String id, {
@@ -7,6 +11,9 @@ VendorApplication sampleApplication(
   int day = 18,
   String? rejectionReason,
   List<VendorApplicationDocument> documents = const [],
+  bool? isActive,
+  String? suspensionReason,
+  List<VendorStatusEvent> history = const [],
 }) => VendorApplication(
   id: id,
   businessName: business,
@@ -21,7 +28,11 @@ VendorApplication sampleApplication(
   phone: '+60 12-000 0101',
   rejectionReason: rejectionReason,
   universities: const ['Universiti Teknologi Malaysia'],
+  universityIds: const ['uni-utm'],
   documents: documents,
+  isActive: isActive ?? status == ApplicationReviewStatus.approved,
+  suspensionReason: suspensionReason,
+  history: history,
 );
 
 /// One verified file for every required document type.
@@ -139,4 +150,122 @@ class FakeVendorApplicationRepository implements VendorApplicationRepository {
     if (documentFailure != null) throw documentFailure!;
     documentReviews.add((id: documentId, status: status, note: note));
   }
+
+  /// Thrown by [setSuspended] when set.
+  VendorApplicationFailure? suspensionFailure;
+  final suspensions = <({String id, bool suspended, String? reason})>[];
+
+  @override
+  Future<void> setSuspended(
+    String applicationId, {
+    required bool suspended,
+    String? reason,
+  }) async {
+    if (suspensionFailure != null) throw suspensionFailure!;
+    suspensions.add((id: applicationId, suspended: suspended, reason: reason));
+    applications = [
+      for (final a in applications)
+        a.id != applicationId
+            ? a
+            : sampleApplication(
+                a.id,
+                business: a.businessName,
+                status: a.status,
+                isActive: !suspended,
+                suspensionReason: suspended ? reason : null,
+                documents: a.documents,
+              ),
+    ];
+  }
+}
+
+/// Universities offered in the vendor tests.
+const sampleUniversityChoices = [
+  UniversityChoice('uni-utm', 'Universiti Teknologi Malaysia', 'UTM'),
+  UniversityChoice('uni-um', 'Universiti Malaya', 'UM'),
+];
+
+/// A vendor's own application, for the vendor status and resubmit screens.
+class FakeVendorSelfRepository implements VendorSelfRepository {
+  FakeVendorSelfRepository(this.application);
+  VendorApplication? application;
+  Object? loadFailure, replaceFailure, resubmitFailure;
+  bool receiptSent = true;
+  int loads = 0, signOuts = 0;
+
+  /// Document types replaced, with how many files each.
+  final replaced = <String, int>{};
+  int logoUploads = 0;
+  final resubmissions =
+      <
+        ({
+          String name,
+          String description,
+          String contact,
+          String address,
+          String? logoUrl,
+          List<String>? universityIds,
+        })
+      >[];
+
+  @override
+  Future<VendorApplication?> loadOwnApplication() async {
+    loads++;
+    if (loadFailure != null) throw loadFailure!;
+    return application;
+  }
+
+  @override
+  Future<String> documentUrl(String path) async =>
+      throw const VendorApplicationFailure('Could not open this document.');
+
+  @override
+  Future<List<UniversityChoice>> loadUniversities() async =>
+      sampleUniversityChoices;
+
+  @override
+  Future<void> replaceDocuments(String type, List<Uint8List> files) async {
+    if (replaceFailure != null) throw replaceFailure!;
+    replaced[type] = files.length;
+  }
+
+  @override
+  Future<String> uploadLogo(Uint8List bytes) async {
+    logoUploads++;
+    return 'https://example.test/vendor-logos/new-logo.jpg';
+  }
+
+  @override
+  Future<void> resubmit({
+    required String businessName,
+    required String description,
+    required String contactNumber,
+    required String address,
+    String? logoUrl,
+    List<String>? universityIds,
+  }) async {
+    if (resubmitFailure != null) throw resubmitFailure!;
+    resubmissions.add((
+      name: businessName,
+      description: description,
+      contact: contactNumber,
+      address: address,
+      logoUrl: logoUrl,
+      universityIds: universityIds,
+    ));
+    application = sampleApplication(
+      application!.id,
+      business: businessName,
+      history: [
+        ...application!.history,
+        VendorStatusEvent(event: 'resubmitted', at: DateTime(2026, 11, 29)),
+      ],
+    );
+  }
+
+  @override
+  Future<bool> sendReceipt() async => receiptSent;
+
+  @override
+  Future<void> signOut() async => signOuts++;
 }

@@ -84,7 +84,7 @@ Deno.serve(async (request: Request) => {
       <h1 style="font-size:24px">We received your vendor application</h1>
       <p>Hello ${escapeHtml(user.user_metadata?.full_name ?? 'there')},</p>
       <p>Your application for <strong>${businessName}</strong> has been submitted successfully and is now being reviewed by a What2Eat administrator.</p>
-      <p>You cannot sign in to the vendor dashboard while the application is pending. We will email you again after an administrator reviews your application.</p>
+      <p>You can sign in to the What2Eat app at any time to check your application status. We will email you again after an administrator reviews your application.</p>
       <p>Thank you,<br>The What2Eat team</p>
     </div>`;
 

@@ -5,6 +5,30 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 enum ApplicationReviewStatus { pending, approved, rejected }
 
+/// What an administrator sees: an approved vendor that was deactivated is
+/// shown as suspended.
+enum ApplicationDisplayStatus { pending, approved, suspended, rejected }
+
+/// One entry in an application's status history.
+class VendorStatusEvent {
+  const VendorStatusEvent({required this.event, required this.at, this.note});
+
+  /// submitted, approved, rejected, resubmitted, suspended or reactivated.
+  final String event;
+  final DateTime at;
+  final String? note;
+
+  String get label => switch (event) {
+    'submitted' => 'Application submitted',
+    'approved' => 'Approved',
+    'rejected' => 'Rejected',
+    'resubmitted' => 'Resubmitted for review',
+    'suspended' => 'Vendor suspended',
+    'reactivated' => 'Vendor reactivated',
+    _ => event,
+  };
+}
+
 /// One `vendor_doc_type` entry as shown to administrators, in the same order
 /// and with the same required/optional rules as vendor registration.
 typedef VendorDocumentType = ({String type, String title, bool optional});
@@ -82,6 +106,10 @@ class VendorApplication {
     this.reviewedAt,
     this.universities = const [],
     this.documents = const [],
+    this.isActive = false,
+    this.suspensionReason,
+    this.history = const [],
+    this.universityIds = const [],
   });
 
   final String id, businessName, description, businessPhone, address;
@@ -93,15 +121,53 @@ class VendorApplication {
   final List<String> universities;
   final List<VendorApplicationDocument> documents;
 
+  /// False for pending, rejected and suspended vendors.
+  final bool isActive;
+  final String? suspensionReason;
+
+  /// Status changes, oldest first.
+  final List<VendorStatusEvent> history;
+
+  /// IDs of [universities], for editing them on resubmission.
+  final List<String> universityIds;
+
+  ApplicationDisplayStatus get displayStatus => switch (status) {
+    ApplicationReviewStatus.pending => ApplicationDisplayStatus.pending,
+    ApplicationReviewStatus.rejected => ApplicationDisplayStatus.rejected,
+    ApplicationReviewStatus.approved =>
+      isActive
+          ? ApplicationDisplayStatus.approved
+          : ApplicationDisplayStatus.suspended,
+  };
+
+  /// A pending application that was rejected before and sent back.
+  bool get isResubmission =>
+      status == ApplicationReviewStatus.pending &&
+      history.any((e) => e.event == 'resubmitted');
+
   /// Short reference shown to admins, e.g. `W2E-V-6E00AA`.
   String get reference =>
       'W2E-V-${id.substring(0, id.length < 6 ? id.length : 6).toUpperCase()}';
 
-  String get statusLabel => switch (status) {
-    ApplicationReviewStatus.pending => 'Pending',
-    ApplicationReviewStatus.approved => 'Approved',
-    ApplicationReviewStatus.rejected => 'Rejected',
+  String get statusLabel => switch (displayStatus) {
+    ApplicationDisplayStatus.pending => 'Pending',
+    ApplicationDisplayStatus.approved => 'Approved',
+    ApplicationDisplayStatus.suspended => 'Suspended',
+    ApplicationDisplayStatus.rejected => 'Rejected',
   };
+
+  /// Required document types with no file at all.
+  List<VendorDocumentType> get missingRequiredTypes => [
+    for (final type in vendorDocumentTypes)
+      if (!type.optional && documentsOf(type.type).isEmpty) type,
+  ];
+
+  /// Documents the applicant must replace before resubmitting.
+  List<VendorApplicationDocument> get rejectedDocuments => [
+    for (final type in vendorDocumentTypes)
+      for (final file in documentsOf(type.type))
+        if (file.status == DocumentReviewStatus.rejected) file,
+  ];
 
   List<VendorApplicationDocument> documentsOf(String type) =>
       documents.where((document) => document.type == type).toList();
@@ -137,6 +203,10 @@ class VendorApplication {
         documents: [
           for (final d in documents) d.id == document.id ? document : d,
         ],
+        isActive: isActive,
+        suspensionReason: suspensionReason,
+        history: history,
+        universityIds: universityIds,
       );
 
   factory VendorApplication.fromRow(Map<String, dynamic> row) {
@@ -182,6 +252,23 @@ class VendorApplication {
             ),
             reviewNote: document['review_note'] as String?,
           ),
+      ],
+      isActive: row['is_active'] == true,
+      suspensionReason:
+          (row['suspension_reason'] as String?)?.trim().isEmpty ?? true
+          ? null
+          : (row['suspension_reason'] as String).trim(),
+      history: [
+        for (final e in row['vendor_status_events'] as List? ?? const [])
+          VendorStatusEvent(
+            event: e['event'] as String,
+            note: e['note'] as String?,
+            at: DateTime.parse(e['created_at'] as String).toLocal(),
+          ),
+      ]..sort((a, b) => a.at.compareTo(b.at)),
+      universityIds: [
+        for (final link in row['vendor_universities'] as List? ?? const [])
+          if ((link as Map)['university_id'] case final String id) id,
       ],
     );
   }
@@ -244,6 +331,14 @@ abstract class VendorApplicationRepository {
     DocumentReviewStatus status, {
     String? note,
   });
+
+  /// Suspends (with a [reason]) or reactivates an approved vendor. A
+  /// suspended vendor cannot sign in and is hidden from students.
+  Future<void> setSuspended(
+    String applicationId, {
+    required bool suspended,
+    String? reason,
+  });
 }
 
 class SupabaseVendorApplicationRepository
@@ -253,14 +348,18 @@ class SupabaseVendorApplicationRepository
   final SupabaseClient _client;
   final _signedUrls = <String, ({String url, DateTime reuseUntil})>{};
 
-  static const _columns =
+  /// Columns for one application, shared with the vendor's own status
+  /// screen.
+  static const columns =
       'id,business_name,business_description,business_contact_number,'
       'business_address,logo_url,status,rejection_reason,submitted_at,'
       'reviewed_at,'
       'owner:profiles(full_name,username,email,phone_number),'
-      'vendor_universities(university:universities(name)),'
+      'vendor_universities(university_id,university:universities(name)),'
       'vendor_documents(id,document_type,file_url,verification_status,'
-      'review_note,uploaded_at)';
+      'review_note,uploaded_at),'
+      'is_active,suspension_reason,'
+      'vendor_status_events(event,note,created_at)';
 
   @override
   Future<List<VendorApplication>> loadApplications() async {
@@ -268,7 +367,7 @@ class SupabaseVendorApplicationRepository
       // RLS returns every application only to administrators.
       final rows = await _client
           .from('vendors')
-          .select(_columns)
+          .select(columns)
           .order('submitted_at', ascending: false)
           .order('uploaded_at', referencedTable: 'vendor_documents')
           .timeout(const Duration(seconds: 20));
@@ -398,6 +497,39 @@ class SupabaseVendorApplicationRepository
     } on Exception {
       throw const VendorApplicationFailure(
         'Could not update the document. Check your connection and try again.',
+      );
+    }
+  }
+
+  @override
+  Future<void> setSuspended(
+    String applicationId, {
+    required bool suspended,
+    String? reason,
+  }) async {
+    try {
+      // Admin-only; only changes approved vendors.
+      await _client
+          .rpc(
+            'set_vendor_suspension',
+            params: {
+              'p_vendor_id': applicationId,
+              'p_suspend': suspended,
+              'p_reason': suspended ? reason?.trim() : null,
+            },
+          )
+          .timeout(const Duration(seconds: 20));
+    } on PostgrestException catch (error) {
+      throw VendorApplicationFailure(switch (error.code) {
+        'P0002' =>
+          'This vendor is no longer in that state. Refresh to see its status.',
+        '42501' => 'Only administrators can suspend vendors.',
+        '22023' => 'Enter a reason of up to 300 characters.',
+        _ => 'Could not update the vendor. Please try again.',
+      });
+    } on Exception {
+      throw const VendorApplicationFailure(
+        'Could not update the vendor. Check your connection and try again.',
       );
     }
   }

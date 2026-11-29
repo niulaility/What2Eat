@@ -21,7 +21,8 @@ Storage and Edge Functions).
 
 ### Vendors
 - Apply in three steps: account, business details and verification documents
-- See application status while waiting for review, and get an email with the decision
+- Sign in to see the application status and history, and get an email with the decision
+- If rejected, see the reason and document notes, replace rejected documents and resubmit
 - Manage menus, food items, categories and customizations
   *(in progress: changes currently stay on the device)*
 - Reply to student messages
@@ -31,6 +32,8 @@ Storage and Edge Functions).
 - Verify or reject each document, with a note explaining any problem
 - Approve applications once every required document is verified, or reject
   them with a reason; the applicant is emailed the decision
+- Suspend an approved vendor with a reason, and reactivate them later
+- See each application's full status history
 - Manage accounts and supported universities *(in progress: preview screens)*
 
 ## Tech stack
@@ -101,7 +104,8 @@ Only needed when setting up a new Supabase project or changing the backend.
    file into the Supabase Dashboard's **SQL Editor** and run it.
 2. **Vendor approval hook:** in **Authentication → Hooks**, add a **Custom
    Access Token** hook using `public.enforce_vendor_approval_for_auth`. This
-   stops pending and rejected vendors from signing in.
+   blocks suspended vendors from signing in; pending and rejected vendors can
+   sign in only to see and fix their application.
 3. **Email confirmation:** keep it enabled for students. Vendor accounts are
    confirmed by the `vendor-create-account` function instead.
 4. **Password reset redirect:** in **Authentication → URL Configuration**, add

@@ -494,6 +494,18 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                       ),
                       const SizedBox(height: 6),
                       Text(application.owner, style: _text(14, color: _muted)),
+                      if (application.isResubmission) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Resubmitted after changes',
+                          key: ValueKey('resubmitted-${application.id}'),
+                          style: _text(
+                            13,
+                            color: _green,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

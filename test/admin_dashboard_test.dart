@@ -359,6 +359,117 @@ void main() {
     expect(find.byKey(const ValueKey('verify-file-0')), findsOneWidget);
   });
 
+  testWidgets('Suspending needs a reason, then the vendor can be reactivated', (
+    tester,
+  ) async {
+    final repo = FakeVendorApplicationRepository();
+    await openDashboard(tester, applications: repo);
+    await tester.tap(find.byKey(const ValueKey('admin-tab-Reviews')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reviews-filter-approved')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('review-app-004')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('approve-application')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('suspend-vendor')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-suspension')));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a reason for the vendor.'), findsOneWidget);
+    expect(repo.suspensions, isEmpty);
+    await tester.enterText(
+      find.byKey(const ValueKey('suspension-reason-field')),
+      'Food safety complaint under review',
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-suspension')));
+    await tester.pumpAndSettle();
+    expect(repo.suspensions.single, (
+      id: 'app-004',
+      suspended: true,
+      reason: 'Food safety complaint under review',
+    ));
+    expect(find.text('Campus Bento was suspended.'), findsOneWidget);
+    // The vendor now appears under Suspended, not Approved.
+    await tester.tap(find.byKey(const ValueKey('reviews-filter-suspended')));
+    await tester.pumpAndSettle();
+    expect(find.text('Suspended (1)'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('review-app-004')));
+    await tester.pumpAndSettle();
+    expect(find.text('Food safety complaint under review'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('reactivate-vendor')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('suspension-reason-field')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('confirm-suspension')));
+    await tester.pumpAndSettle();
+    expect(repo.suspensions.last.suspended, isFalse);
+    expect(find.text('Campus Bento was reactivated.'), findsOneWidget);
+  });
+
+  testWidgets('A failed suspension stays in the dialog', (tester) async {
+    final repo = FakeVendorApplicationRepository()
+      ..suspensionFailure = const VendorApplicationFailure(
+        'This vendor is no longer in that state.',
+      );
+    await openDashboard(tester, applications: repo);
+    await tester.tap(find.byKey(const ValueKey('admin-tab-Reviews')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reviews-filter-approved')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('review-app-004')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('suspend-vendor')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('suspension-reason-field')),
+      'Reason',
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-suspension')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('suspension-error')), findsOneWidget);
+    expect(find.byKey(const ValueKey('confirm-suspension')), findsOneWidget);
+  });
+
+  testWidgets('Resubmitted applications are labelled and show history', (
+    tester,
+  ) async {
+    final repo = FakeVendorApplicationRepository([
+      sampleApplication(
+        'again',
+        business: 'Second Try Kitchen',
+        history: [
+          VendorStatusEvent(event: 'submitted', at: DateTime(2026, 11, 1)),
+          VendorStatusEvent(
+            event: 'rejected',
+            at: DateTime(2026, 11, 2),
+            note: 'IC photo blurry',
+          ),
+          VendorStatusEvent(event: 'resubmitted', at: DateTime(2026, 11, 3)),
+        ],
+      ),
+    ]);
+    await openDashboard(tester, applications: repo);
+    expect(find.byKey(const ValueKey('resubmitted-again')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('admin-tab-Reviews')));
+    await tester.pumpAndSettle();
+    expect(find.text('Pending · Resubmitted'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('review-again')));
+    await tester.pumpAndSettle();
+    final history = find.byKey(const ValueKey('status-history'));
+    await tester.scrollUntilVisible(
+      history,
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const ValueKey('application-details-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(find.text('Resubmitted for review'), findsOneWidget);
+    expect(find.text('IC photo blurry'), findsOneWidget);
+    expect(find.text('Application submitted'), findsOneWidget);
+  });
+
   testWidgets('Leaving the page while a document save runs is safe', (
     tester,
   ) async {

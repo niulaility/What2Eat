@@ -70,7 +70,7 @@ class VendorApplicationPendingPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 20),
                     Text(
-                      'Your vendor application and documents have been sent to our admin team for review. We’ll email you when a decision is made. You can sign in after your application is approved.',
+                      'Your vendor application and documents have been sent to our admin team for review. We’ll email you when a decision is made. You can sign in at any time to check your application status.',
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 15, height: 1.5),
                     ),
