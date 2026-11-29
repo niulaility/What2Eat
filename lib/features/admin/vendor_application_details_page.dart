@@ -703,22 +703,27 @@ class _DocumentImageState extends State<_DocumentImage> {
       if (!snapshot.hasData) {
         return _placeholder(const CircularProgressIndicator());
       }
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: InteractiveViewer(
-          maxScale: 5,
-          child: Image.network(
-            snapshot.data!,
-            width: double.infinity,
-            fit: BoxFit.contain,
-            semanticLabel: widget.label,
-            // Keep the spinner until the first frame is decoded; before that
-            // the image has no size and the dialog would collapse, then jump.
-            frameBuilder: (context, child, frame, synchronous) =>
-                synchronous || frame != null
-                ? child
-                : _placeholder(const CircularProgressIndicator()),
-            errorBuilder: (_, _, _) => _failed(),
+      // Full width comes from the SizedBox, not the Image: AlertDialog measures
+      // its content's intrinsic width, and an Image with an infinite width
+      // reports an infinite intrinsic width, which fails layout (blank dialog).
+      return SizedBox(
+        width: double.infinity,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: InteractiveViewer(
+            maxScale: 5,
+            child: Image.network(
+              snapshot.data!,
+              fit: BoxFit.contain,
+              semanticLabel: widget.label,
+              // Keep the spinner until the first frame is decoded; before that
+              // the image has no size and the dialog would collapse, then jump.
+              frameBuilder: (context, child, frame, synchronous) =>
+                  synchronous || frame != null
+                  ? child
+                  : _placeholder(const CircularProgressIndicator()),
+              errorBuilder: (_, _, _) => _failed(),
+            ),
           ),
         ),
       );
