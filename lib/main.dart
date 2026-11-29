@@ -58,6 +58,20 @@ Future<void> main() async {
   runApp(const What2EatStarter());
 }
 
+/// Closes the keyboard when people tap anywhere outside a text field, on
+/// every screen, dialog and sheet. Taps on buttons and fields still go to
+/// them first; only taps nothing else handles reach this.
+Widget dismissKeyboardOnTapOutside(BuildContext context, Widget? child) =>
+    GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      child: child,
+    );
+
+/// Dragging any list or page also closes the keyboard, as on iOS.
+final keyboardDismissingScrollBehavior = const MaterialScrollBehavior()
+    .copyWith(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag);
+
 class What2EatStarter extends StatelessWidget {
   const What2EatStarter({super.key});
   @override
@@ -65,6 +79,8 @@ class What2EatStarter extends StatelessWidget {
         navigatorKey: _appNavigatorKey,
         title: 'What2Eat',
         debugShowCheckedModeBanner: false,
+        builder: dismissKeyboardOnTapOutside,
+        scrollBehavior: keyboardDismissingScrollBehavior,
         theme: ThemeData(
           useMaterial3: true,
           scaffoldBackgroundColor: const Color(0xFFFFFCF5),

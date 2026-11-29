@@ -114,18 +114,20 @@ class _VendorRegistrationPageState extends State<VendorRegistrationPage> {
     final values =
         fields.map((key, controller) => MapEntry(key, controller.text.trim()));
     try {
-      final existingEmail = await client.rpc(
-        'get_email_by_username',
-        params: {'p_username': values['Username']},
+      // Free, or already this email's own username (resuming a
+      // registration). Never reveals whose email a username belongs to.
+      final available = await client.rpc(
+        'is_username_available',
+        params: {
+          'p_username': values['Username'],
+          'p_email': values['Email Address'],
+        },
       );
-      if (existingEmail is String && existingEmail.isNotEmpty) {
-        if (existingEmail.toLowerCase() !=
-            values['Email Address']!.toLowerCase()) {
-          if (mounted) {
-            message('That username is already taken. Choose another one.');
-          }
-          return;
+      if (available != true) {
+        if (mounted) {
+          message('That username is already taken. Choose another one.');
         }
+        return;
       }
       final email = values['Email Address']!.toLowerCase();
       User? user = client.auth.currentUser;

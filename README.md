@@ -35,6 +35,8 @@ Storage and Edge Functions).
 - Suspend an approved vendor with a reason, and reactivate them later
 - See each application's full status history
 - View every registered student and vendor account, with search and details
+- Suspend an account with a reason, or reactivate it; suspended users cannot
+  sign in or send messages, and a suspended vendor is hidden from students
 - Manage supported universities *(in progress: preview screen)*
 
 ## Tech stack
@@ -116,6 +118,7 @@ Only needed when setting up a new Supabase project or changing the backend.
    ```bash
    supabase secrets set RESEND_API_KEY=re_your_key RESEND_FROM_EMAIL="What2Eat <no-reply@your-domain>"
    supabase functions deploy vendor-create-account --no-verify-jwt
+   supabase functions deploy sign-in-with-username --no-verify-jwt
    supabase functions deploy vendor-application-received
    supabase functions deploy vendor-review-notification
    ```
@@ -125,6 +128,15 @@ Only needed when setting up a new Supabase project or changing the backend.
 
 `supabase/seed.sql` creates an admin, a student and a vendor account for local
 development. The login details are in that file.
+
+### Privacy rules
+
+- Users can read only their own profile; administrators can read all.
+- Chat shows the other person's name through `chat_participant_profiles`,
+  limited to your own conversations, never email or phone.
+- Signing in with a username goes through the `sign-in-with-username`
+  function, which never returns the account's email address. A wrong
+  username and a wrong password get the same message.
 
 ## Testing
 

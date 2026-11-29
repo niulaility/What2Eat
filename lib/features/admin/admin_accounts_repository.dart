@@ -18,6 +18,7 @@ class RegisteredAccount {
     required this.joinedAt,
     this.isActive = true,
     this.suspensionReason,
+    this.suspendedAt,
     this.avatarUrl,
     this.university,
     this.businessName,
@@ -32,6 +33,7 @@ class RegisteredAccount {
   /// False when the account itself has been suspended.
   final bool isActive;
   final String? suspensionReason, avatarUrl;
+  final DateTime? suspendedAt;
 
   /// Student's university, if one was chosen.
   final String? university;
@@ -81,6 +83,9 @@ class RegisteredAccount {
       joinedAt: DateTime.parse(row['created_at'] as String).toLocal(),
       isActive: row['is_active'] != false,
       suspensionReason: (row['suspension_reason'] as String?)?.trim(),
+      suspendedAt: row['suspended_at'] == null
+          ? null
+          : DateTime.parse(row['suspended_at'] as String).toLocal(),
       avatarUrl: (row['avatar_url'] as String?)?.trim().isEmpty ?? true
           ? null
           : row['avatar_url'] as String,
@@ -98,6 +103,15 @@ class RegisteredAccount {
 abstract class AdminAccountsRepository {
   /// Every student and vendor account, newest first.
   Future<List<RegisteredAccount>> loadAccounts();
+
+  /// Suspends (with a [reason]) or reactivates a student or vendor account.
+  /// A suspended account cannot sign in, send messages or start chats, and
+  /// a suspended vendor's business is hidden from students.
+  Future<void> setSuspended(
+    String userId, {
+    required bool suspended,
+    String? reason,
+  });
 }
 
 class SupabaseAdminAccountsRepository implements AdminAccountsRepository {
@@ -107,7 +121,7 @@ class SupabaseAdminAccountsRepository implements AdminAccountsRepository {
 
   static const _columns =
       'id,role,username,full_name,email,phone_number,avatar_url,created_at,'
-      'is_active,suspension_reason,'
+      'is_active,suspension_reason,suspended_at,'
       'customers(university:universities(name)),'
       'vendors(business_name,status,is_active)';
 
@@ -127,6 +141,40 @@ class SupabaseAdminAccountsRepository implements AdminAccountsRepository {
     } on Exception {
       throw const VendorApplicationFailure(
         'Could not load accounts. Check your connection and try again.',
+      );
+    }
+  }
+
+  @override
+  Future<void> setSuspended(
+    String userId, {
+    required bool suspended,
+    String? reason,
+  }) async {
+    try {
+      // Admin-only; only changes student and vendor accounts.
+      await _client
+          .rpc(
+            'set_account_suspension',
+            params: {
+              'p_user_id': userId,
+              'p_suspend': suspended,
+              'p_reason': suspended ? reason?.trim() : null,
+            },
+          )
+          .timeout(const Duration(seconds: 20));
+    } on PostgrestException catch (error) {
+      throw VendorApplicationFailure(switch (error.code) {
+        'P0002' =>
+          'This account is no longer in that state. Refresh to see its '
+              'status.',
+        '42501' => 'Only administrators can suspend accounts.',
+        '22023' => 'Enter a reason of up to 300 characters.',
+        _ => 'Could not update the account. Please try again.',
+      });
+    } on Exception {
+      throw const VendorApplicationFailure(
+        'Could not update the account. Check your connection and try again.',
       );
     }
   }

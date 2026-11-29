@@ -332,4 +332,32 @@ class FakeAdminAccountsRepository implements AdminAccountsRepository {
     if (failure != null) throw failure!;
     return accounts;
   }
+
+  /// Thrown by [setSuspended] when set.
+  VendorApplicationFailure? suspensionFailure;
+  final suspensions = <({String id, bool suspended, String? reason})>[];
+
+  @override
+  Future<void> setSuspended(
+    String userId, {
+    required bool suspended,
+    String? reason,
+  }) async {
+    if (suspensionFailure != null) throw suspensionFailure!;
+    suspensions.add((id: userId, suspended: suspended, reason: reason));
+    accounts = [
+      for (final a in accounts)
+        a.id != userId
+            ? a
+            : sampleAccount(
+                a.id,
+                role: a.role,
+                name: a.name,
+                isActive: !suspended,
+                businessName: a.businessName,
+                applicationStatus: a.applicationStatus,
+                vendorActive: a.vendorActive,
+              ),
+    ];
+  }
 }

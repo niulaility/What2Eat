@@ -151,6 +151,106 @@ void main() {
     );
   });
 
+  testWidgets('An account can be suspended with a reason and reactivated', (
+    tester,
+  ) async {
+    final accounts = FakeAdminAccountsRepository();
+    await openDashboard(tester, accounts: accounts);
+    await tester.tap(find.byKey(const ValueKey('admin-tab-Accounts')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('account-s-sarah')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('suspend-account')));
+    await tester.pumpAndSettle();
+    // A reason is required.
+    await tester.tap(find.byKey(const ValueKey('confirm-account-suspension')));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a reason for the user.'), findsOneWidget);
+    expect(accounts.suspensions, isEmpty);
+    await tester.enterText(
+      find.byKey(const ValueKey('account-suspension-field')),
+      'Repeated abusive messages',
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-account-suspension')));
+    await tester.pumpAndSettle();
+    expect(accounts.suspensions.single, (
+      id: 's-sarah',
+      suspended: true,
+      reason: 'Repeated abusive messages',
+    ));
+    expect(find.text('Sarah Lim was suspended.'), findsOneWidget);
+    // The list refreshed and shows the new status.
+    expect(find.byType(AccountDetailsPage), findsNothing);
+    expect(accounts.loads, 2);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('account-s-sarah')),
+        matching: find.text('Suspended'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('account-s-sarah')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('reactivate-account')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('account-suspension-field')),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-account-suspension')));
+    await tester.pumpAndSettle();
+    expect(accounts.suspensions.last.suspended, isFalse);
+    expect(find.text('Sarah Lim was reactivated.'), findsOneWidget);
+  });
+
+  testWidgets('A failed suspension stays in the dialog with the reason', (
+    tester,
+  ) async {
+    final accounts = FakeAdminAccountsRepository()
+      ..suspensionFailure = const VendorApplicationFailure(
+        'This account is no longer in that state.',
+      );
+    await openDashboard(tester, accounts: accounts);
+    await tester.tap(find.byKey(const ValueKey('admin-tab-Accounts')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('account-s-sarah')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('suspend-account')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('account-suspension-field')),
+      'Reason',
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-account-suspension')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('account-suspension-error')),
+      findsOneWidget,
+    );
+    expect(find.text('Reason'), findsOneWidget);
+  });
+
+  for (final size in [(320.0, 1.6), (411.0, 2.0)]) {
+    testWidgets('Suspension dialog fits ${size.$1} at ${size.$2}x text', (
+      tester,
+    ) async {
+      await openDashboard(tester, width: size.$1, scale: size.$2);
+      await tester.tap(find.byKey(const ValueKey('admin-tab-Accounts')));
+      await tester.pumpAndSettle();
+      final card = find.byKey(const ValueKey('account-s-sarah'));
+      await tester.ensureVisible(card);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('suspend-account')));
+      await tester.pumpAndSettle();
+      final confirm = find.byKey(const ValueKey('confirm-account-suspension'));
+      await tester.ensureVisible(confirm);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('Account load errors can be retried', (tester) async {
     final accounts = FakeAdminAccountsRepository()
       ..failure = const VendorApplicationFailure('Accounts offline.');
