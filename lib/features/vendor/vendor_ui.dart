@@ -109,42 +109,54 @@ class VendorReorderHandle extends StatelessWidget {
 }
 
 class VendorFoodImage extends StatelessWidget {
-  const VendorFoodImage({super.key, this.bytes, this.asset, this.size = 84});
+  const VendorFoodImage({
+    super.key,
+    this.bytes,
+    this.asset,
+    this.url,
+    this.size = 84,
+  });
   final Uint8List? bytes;
   final String? asset;
+
+  /// Network image, used when there are no local [bytes] or [asset].
+  final String? url;
   final double size;
-  @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(16),
-    child: SizedBox(
-      width: size,
-      height: size,
-      child: bytes != null
-          ? Image.memory(
-              bytes!,
-              cacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
-                  .ceil(),
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) =>
-                  const Icon(Icons.restaurant, color: VendorColors.muted),
-            )
-          : asset != null
-          ? Image.asset(
-              asset!,
-              fit: BoxFit.contain,
-              cacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
-                  .ceil(),
-            )
-          : Container(
-              color: VendorColors.sage,
-              child: const Icon(
-                Icons.restaurant,
-                size: 32,
-                color: VendorColors.muted,
-              ),
-            ),
-    ),
+
+  Widget get _placeholder => Container(
+    color: VendorColors.sage,
+    child: const Icon(Icons.restaurant, size: 32, color: VendorColors.muted),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final cacheWidth = (size * MediaQuery.devicePixelRatioOf(context)).ceil();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: bytes != null
+            ? Image.memory(
+                bytes!,
+                cacheWidth: cacheWidth,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) =>
+                    const Icon(Icons.restaurant, color: VendorColors.muted),
+              )
+            : asset != null
+            ? Image.asset(asset!, fit: BoxFit.contain, cacheWidth: cacheWidth)
+            : url != null
+            ? Image.network(
+                url!,
+                cacheWidth: cacheWidth,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _placeholder,
+              )
+            : _placeholder,
+      ),
+    );
+  }
 }
 
 class VendorPreviewNote extends StatelessWidget {

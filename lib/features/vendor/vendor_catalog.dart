@@ -69,12 +69,17 @@ class VendorFood {
     this.categoryId,
     this.assetImage,
     this.imageBytes,
+    this.imageUrl,
     this.isAvailable = true,
     this.groups = const [],
   });
   final String id, name, description;
   final String? categoryId, assetImage;
   final Uint8List? imageBytes;
+
+  /// Public URL of the food photo in the `food-images` bucket, for items
+  /// loaded from Supabase.
+  final String? imageUrl;
   final double price;
   final bool isAvailable;
   final List<VendorCustomizationGroup> groups;
@@ -85,6 +90,7 @@ class VendorFood {
     description: description,
     assetImage: assetImage,
     imageBytes: imageBytes,
+    imageUrl: imageUrl,
     isAvailable: isAvailable,
     groups: groups,
   );
@@ -376,6 +382,25 @@ class VendorCatalog extends ChangeNotifier {
     }
     notifyListeners();
     return null;
+  }
+
+  /// Replaces every food item with [foods] (the vendor's items loaded from
+  /// Supabase). Local menus keep only food items that still exist, and a
+  /// menu left without food becomes a draft, as in [removeFood].
+  void replaceFoods(List<VendorFood> foods) {
+    _foods
+      ..clear()
+      ..addAll(foods);
+    final ids = {for (final food in foods) food.id};
+    for (var i = 0; i < _menus.length; i++) {
+      final kept = _menus[i].foodIds.where(ids.contains).toList();
+      if (kept.length == _menus[i].foodIds.length) continue;
+      _menus[i] = _menus[i].copyWith(
+        foodIds: kept,
+        isPublished: kept.isEmpty ? false : _menus[i].isPublished,
+      );
+    }
+    notifyListeners();
   }
 
   void removeFood(String id) {

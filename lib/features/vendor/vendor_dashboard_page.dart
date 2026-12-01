@@ -12,6 +12,7 @@ import '../messaging/messaging_repository.dart';
 import 'vendor_catalog.dart';
 import 'vendor_categories_page.dart';
 import 'vendor_food_editor.dart';
+import 'vendor_food_repository.dart';
 import 'vendor_menu_editor.dart';
 import 'vendor_ui.dart';
 
@@ -22,11 +23,20 @@ class VendorDashboardPage extends StatefulWidget {
     this.catalog,
     this.profileRepository,
     this.messagingRepository,
+    this.foodRepository,
   });
   final String name;
+
+  /// Injected by tests. When null, the dashboard creates a catalog and loads
+  /// the vendor's food items from Supabase.
   final VendorCatalog? catalog;
   final ProfileRepository? profileRepository;
   final MessagingRepository? messagingRepository;
+
+  /// Source of the vendor's food items. Defaults to Supabase when [catalog]
+  /// is not injected; with an injected catalog and no repository, the
+  /// catalog's own items are shown.
+  final VendorFoodRepository? foodRepository;
   @override
   State<VendorDashboardPage> createState() => _VendorDashboardPageState();
 }
@@ -40,6 +50,26 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   VendorMenuFilter _menuFilter = VendorMenuFilter.all;
   String? _category;
   Timer? _midnightRefresh;
+  late final VendorFoodRepository? _foodRepository =
+      widget.foodRepository ??
+      (widget.catalog == null ? SupabaseVendorFoodRepository() : null);
+  bool _foodsLoading = false;
+  String? _foodsError;
+
+  /// Creating, editing and removing food items is not saved to Supabase yet,
+  /// so these buttons are turned off while food items come from Supabase.
+  /// They stay on for the local preview used by widget tests.
+  bool get _foodEditingEnabled => _foodRepository == null;
+
+  /// Categories are not loaded from Supabase yet: while food items come from
+  /// Supabase the category chips are shown but do not filter (All stays
+  /// selected), and adding or editing categories is turned off.
+  bool get _categoriesEnabled => _foodRepository == null;
+
+  /// Changes the category filter only when categories are enabled.
+  void _selectCategory(String? id) {
+    if (_categoriesEnabled) setState(() => _category = id);
+  }
 
   @override
   void initState() {
@@ -47,6 +77,24 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     WidgetsBinding.instance.addObserver(this);
     _catalog.removeExpiredClosedMenus(DateTime.now());
     _scheduleMidnightRefresh();
+    _loadFoods();
+  }
+
+  Future<void> _loadFoods() async {
+    final repository = _foodRepository;
+    if (repository == null || _foodsLoading) return;
+    setState(() {
+      _foodsLoading = true;
+      _foodsError = null;
+    });
+    try {
+      final foods = await repository.loadFoods();
+      if (mounted) _catalog.replaceFoods(foods);
+    } on VendorFoodFailure catch (failure) {
+      if (mounted) setState(() => _foodsError = failure.message);
+    } finally {
+      if (mounted) setState(() => _foodsLoading = false);
+    }
   }
 
   void _scheduleMidnightRefresh() {
@@ -863,7 +911,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
               label: const Text('All'),
               selected: selected == null,
               selectedColor: VendorColors.gold,
-              onSelected: (_) => setState(() => _category = null),
+              onSelected: (_) => _selectCategory(null),
             ),
             for (final category in _catalog.categories)
               ChoiceChip(
@@ -871,7 +919,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                 label: Text(category.name),
                 selected: selected == category.id,
                 selectedColor: VendorColors.gold,
-                onSelected: (_) => setState(() => _category = category.id),
+                onSelected: (_) => _selectCategory(category.id),
               ),
             ChoiceChip(
               key: const ValueKey('vendor-category-uncategorized'),
@@ -879,7 +927,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
               label: const Text('Uncategorized'),
               selected: selected == '',
               selectedColor: VendorColors.gold,
-              onSelected: (_) => setState(() => _category = ''),
+              onSelected: (_) => _selectCategory(''),
             ),
             Row(
               mainAxisSize: MainAxisSize.min,
@@ -895,7 +943,9 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                     padding: EdgeInsets.zero,
                     tapTargetSize: MaterialTapTargetSize.padded,
                   ),
-                  onPressed: () => showVendorCategoryDialog(context, _catalog),
+                  onPressed: _categoriesEnabled
+                      ? () => showVendorCategoryDialog(context, _catalog)
+                      : null,
                   icon: const Icon(Icons.add),
                 ),
                 IconButton.filledTonal(
@@ -910,7 +960,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                     tapTargetSize: MaterialTapTargetSize.padded,
                     shape: const CircleBorder(),
                   ),
-                  onPressed: _editCategories,
+                  onPressed: _categoriesEnabled ? _editCategories : null,
                   icon: const Icon(Icons.edit_outlined, size: 20),
                 ),
               ],
@@ -920,7 +970,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
         const SizedBox(height: 16),
         FilledButton.icon(
           key: const ValueKey('vendor-create-food'),
-          onPressed: _editFood,
+          onPressed: _foodEditingEnabled ? _editFood : null,
           style: FilledButton.styleFrom(
             backgroundColor: VendorColors.green,
             foregroundColor: VendorColors.cream,
@@ -929,13 +979,39 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
           label: const Text('Create item'),
         ),
         const SizedBox(height: 16),
-        if (foods.isEmpty)
+        if (_foodsLoading)
+          const Padding(
+            key: ValueKey('vendor-foods-loading'),
+            padding: EdgeInsets.symmetric(vertical: 32),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_foodsError != null)
+          VendorPanel(
+            key: const ValueKey('vendor-foods-error'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(_foodsError!, style: vendorText(15)),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    key: const ValueKey('vendor-foods-retry'),
+                    onPressed: _loadFoods,
+                    child: const Text('Retry'),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (foods.isEmpty)
           const VendorPanel(child: Text('No food items in this view yet.')),
-        for (final food in foods)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: _foodCard(food),
-          ),
+        if (!_foodsLoading && _foodsError == null)
+          for (final food in foods)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: _foodCard(food),
+            ),
       ],
     );
   }
@@ -948,7 +1024,11 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            VendorFoodImage(bytes: food.imageBytes, asset: food.assetImage),
+            VendorFoodImage(
+              bytes: food.imageBytes,
+              asset: food.assetImage,
+              url: food.imageUrl,
+            ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -987,17 +1067,17 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
             IconButton(
               key: ValueKey('edit-food-${food.id}'),
               tooltip: 'Edit ${food.name}',
-              onPressed: () => _editFood(food),
-              icon: const Icon(Icons.edit_outlined, color: VendorColors.green),
+              onPressed: _foodEditingEnabled ? () => _editFood(food) : null,
+              // Set on the button, not the Icon, so it greys out when off.
+              color: VendorColors.green,
+              icon: const Icon(Icons.edit_outlined),
             ),
             IconButton(
               key: ValueKey('remove-food-${food.id}'),
               tooltip: 'Remove ${food.name}',
-              onPressed: () => _removeFood(food),
-              icon: const Icon(
-                Icons.delete_outline,
-                color: VendorColors.danger,
-              ),
+              onPressed: _foodEditingEnabled ? () => _removeFood(food) : null,
+              color: VendorColors.danger,
+              icon: const Icon(Icons.delete_outline),
             ),
           ],
         ),

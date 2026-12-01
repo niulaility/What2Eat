@@ -33,6 +33,7 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
       : widget.initialCategoryId;
   late Uint8List? _image = widget.food?.imageBytes;
   late String? _asset = widget.food?.assetImage;
+  late String? _url = widget.food?.imageUrl;
   late final List<VendorCustomizationGroup> _groups = List.of(
     widget.food?.groups ?? [],
   );
@@ -84,6 +85,7 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
         setState(() {
           _image = bytes;
           _asset = null;
+          _url = null;
           _error = null;
         });
       }
@@ -139,6 +141,7 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
         categoryId: _categoryId,
         imageBytes: _image,
         assetImage: _asset,
+        imageUrl: _url,
         isAvailable: widget.food?.isAvailable ?? true,
         groups: List.of(_groups),
       ),
@@ -172,6 +175,7 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                   child: VendorFoodImage(
                     bytes: _image,
                     asset: _asset,
+                    url: _url,
                     size: 170,
                   ),
                 ),
@@ -185,11 +189,12 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                       icon: const Icon(Icons.add_photo_alternate_outlined),
                       label: Text(_picking ? 'Opening photo…' : 'Choose photo'),
                     ),
-                    if (_image != null || _asset != null)
+                    if (_image != null || _asset != null || _url != null)
                       TextButton(
                         onPressed: () => setState(() {
                           _image = null;
                           _asset = null;
+                          _url = null;
                         }),
                         child: const Text('Remove photo'),
                       ),
