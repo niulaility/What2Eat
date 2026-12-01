@@ -48,6 +48,10 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
   String? _error;
   bool get _live => widget.repository != null;
 
+  /// The item as last saved in the database (null for a new, unsaved item).
+  /// Updated after a partly successful save so a retry does not duplicate it.
+  late VendorFood? _previous = widget.food;
+
   Future<void> _pickImage() async {
     if (_picking) return;
     setState(() => _picking = true);
@@ -142,15 +146,16 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
     if (_picking || _saving || !_form.currentState!.validate()) return;
     final repository = widget.repository;
     if (repository != null) {
+      final previous = _previous;
       final food = VendorFood(
         // Supabase creates the id of a new item.
-        id: widget.food?.id ?? '',
+        id: previous?.id ?? '',
         name: normalizedVendorName(_name),
         description: _description.trim(),
         price: double.parse(_price),
-        // Not editable yet: kept as they are.
-        categoryId: widget.food?.categoryId,
-        groups: widget.food?.groups ?? const [],
+        // Not editable yet: kept as it is.
+        categoryId: previous?.categoryId,
+        groups: List.of(_groups),
         imageUrl: _url,
       );
       final invalid = widget.catalog.validateFood(food, checkCategory: false);
@@ -165,12 +170,24 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
       try {
         final saved = await repository.saveFood(
           food,
-          isNew: widget.food == null,
+          previous: previous,
           newImage: _image,
         );
         widget.catalog.putFood(saved);
         if (mounted) Navigator.pop(context);
       } on VendorFoodFailure catch (failure) {
+        final saved = failure.saved;
+        if (saved != null) {
+          // Partly saved: continue editing the saved item, showing the
+          // customizations the database actually holds.
+          widget.catalog.putFood(saved);
+          _previous = saved;
+          _image = null;
+          _url = saved.imageUrl;
+          _groups
+            ..clear()
+            ..addAll(saved.groups);
+        }
         if (mounted) setState(() => _error = failure.message);
       } finally {
         if (mounted) setState(() => _saving = false);
@@ -305,8 +322,6 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                   ),
                   onChanged: (value) => _description = value,
                 ),
-                // Customizations are not connected to Supabase yet.
-                if (!_live) ...[
                 const SizedBox(height: 20),
                 VendorSectionTitle(
                   'Customizations',
@@ -408,7 +423,6 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                     );
                   },
                 ),
-                ],
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
