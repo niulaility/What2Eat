@@ -36,6 +36,22 @@ abstract interface class VendorFoodRepository {
 
   /// Deletes the food item. The database also removes it from menus.
   Future<void> deleteFood(String id);
+
+  /// The vendor's food categories in display order.
+  Future<List<VendorFoodCategory>> loadCategories();
+
+  /// Adds a category at the end of the list and returns it. Like every
+  /// category change, this leaves the display orders numbered 0, 1, 2, …
+  Future<VendorFoodCategory> createCategory(String name);
+
+  Future<void> renameCategory(String id, String name);
+
+  /// Saves the order of the categories with [ids], first to last.
+  Future<void> reorderCategories(List<String> ids);
+
+  /// Deletes the category and renumbers the rest. The database makes its
+  /// food items uncategorized.
+  Future<void> deleteCategory(String id);
 }
 
 class SupabaseVendorFoodRepository implements VendorFoodRepository {
@@ -93,8 +109,8 @@ class SupabaseVendorFoodRepository implements VendorFoodRepository {
         .from('food_items')
         .select(_columns)
         .eq('vendor_id', await _currentVendorId())
-        .order('name')
-        .order('id');
+        .order('name', ascending: true)
+        .order('id', ascending: true);
     return [for (final row in rows) _food(row)];
   }
 
@@ -370,6 +386,161 @@ class SupabaseVendorFoodRepository implements VendorFoodRepository {
     }
   }
 
+  @override
+  Future<List<VendorFoodCategory>> loadCategories() => _categoryCall(
+    () async {
+      final rows = await _client
+          .from('food_categories')
+          .select('id,name')
+          .eq('vendor_id', await _currentVendorId())
+          // Supabase sorts newest-first (descending) unless told otherwise.
+          .order('display_order', ascending: true)
+          .order('name', ascending: true);
+      return [
+        for (final row in rows)
+          VendorFoodCategory(row['id'] as String, row['name'] as String),
+      ];
+    },
+    'Could not load your categories. Check your connection and try again.',
+  );
+
+  @override
+  Future<VendorFoodCategory> createCategory(String name) =>
+      _categoryCall(() async {
+        final vendorId = await _currentVendorId();
+        final current = await _categoryOrders(vendorId);
+        final row = await _client
+            .from('food_categories')
+            .insert({
+              'vendor_id': vendorId,
+              'name': name,
+              'display_order': current.length,
+            })
+            .select('id,name')
+            .single();
+        final category = VendorFoodCategory(
+          row['id'] as String,
+          row['name'] as String,
+        );
+        // Close any gaps left by earlier changes; the new one stays last.
+        await _renumberCategories(vendorId, current, [
+          ...current.keys,
+          category.id,
+        ]);
+        return category;
+      }, 'Could not add the category. Please try again.');
+
+  @override
+  Future<void> renameCategory(String id, String name) =>
+      _categoryCall(() async {
+        final vendorId = await _currentVendorId();
+        _expectCategoryRows(
+          await _client
+              .from('food_categories')
+              .update({'name': name})
+              .eq('id', id)
+              .eq('vendor_id', vendorId)
+              .select('id'),
+          1,
+        );
+        final current = await _categoryOrders(vendorId);
+        await _renumberCategories(vendorId, current, current.keys.toList());
+      }, 'Could not rename the category. Please try again.');
+
+  @override
+  Future<void> reorderCategories(List<String> ids) =>
+      _categoryCall(() async {
+        final vendorId = await _currentVendorId();
+        await _renumberCategories(
+          vendorId,
+          await _categoryOrders(vendorId),
+          ids,
+        );
+      }, 'Could not save the new category order. Please try again.');
+
+  @override
+  Future<void> deleteCategory(String id) => _categoryCall(() async {
+    final vendorId = await _currentVendorId();
+    _expectCategoryRows(
+      await _client
+          .from('food_categories')
+          .delete()
+          .eq('id', id)
+          .eq('vendor_id', vendorId)
+          .select('id'),
+      1,
+    );
+    // Move the categories after it up so the order has no gap.
+    final current = await _categoryOrders(vendorId);
+    await _renumberCategories(vendorId, current, current.keys.toList());
+  }, 'Could not delete the category. Please try again.');
+
+  /// The vendor's category ids mapped to their display order, in the same
+  /// order [loadCategories] shows them.
+  Future<Map<String, int>> _categoryOrders(String vendorId) async {
+    final rows = await _client
+        .from('food_categories')
+        .select('id,display_order')
+        .eq('vendor_id', vendorId)
+        .order('display_order', ascending: true)
+        .order('name', ascending: true);
+    return {
+      for (final row in rows)
+        row['id'] as String: (row['display_order'] as num).toInt(),
+    };
+  }
+
+  /// Sets each category in [ids] to its position in the list, 0 first.
+  /// Only rows whose order in [current] differs are written.
+  Future<void> _renumberCategories(
+    String vendorId,
+    Map<String, int> current,
+    List<String> ids,
+  ) async {
+    for (final (index, id) in ids.indexed) {
+      if (current[id] == index) continue;
+      _expectCategoryRows(
+        await _client
+            .from('food_categories')
+            .update({'display_order': index})
+            .eq('id', id)
+            .eq('vendor_id', vendorId)
+            .select('id'),
+        1,
+      );
+    }
+  }
+
+  /// Runs a category request, turning failures into [VendorFoodFailure].
+  Future<T> _categoryCall<T>(
+    Future<T> Function() request,
+    String fallback,
+  ) async {
+    try {
+      return await request().timeout(const Duration(seconds: 20));
+    } on VendorFoodFailure {
+      rethrow;
+    } on PostgrestException catch (error) {
+      throw VendorFoodFailure(switch (error.code) {
+        '23505' => 'This category already exists.',
+        '42501' =>
+          'Your vendor account cannot change categories right now. Make sure '
+              'it is approved and active.',
+        _ => fallback,
+      });
+    } on _CategoryNotSaved {
+      throw VendorFoodFailure(
+        '$fallback It may have been changed or removed elsewhere.',
+      );
+    } on Exception {
+      throw VendorFoodFailure(fallback);
+    }
+  }
+
+  static void _expectCategoryRows(List<dynamic> rows, int expected) {
+    if (rows.length != expected) throw const _CategoryNotSaved();
+  }
+
   static String _writeError(PostgrestException error) => switch (error.code) {
     // Row-level security: only approved, active vendors manage food items.
     '42501' =>
@@ -420,4 +591,9 @@ class SupabaseVendorFoodRepository implements VendorFoodRepository {
 /// A customization write changed fewer rows than expected.
 class _CustomizationNotSaved implements Exception {
   const _CustomizationNotSaved();
+}
+
+/// A category update or delete changed fewer rows than expected.
+class _CategoryNotSaved implements Exception {
+  const _CategoryNotSaved();
 }

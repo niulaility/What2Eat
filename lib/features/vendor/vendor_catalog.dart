@@ -313,7 +313,8 @@ class VendorCatalog extends ChangeNotifier {
       _categories.where((category) => category.id == id).firstOrNull?.name ??
       'Uncategorized';
 
-  String? saveCategory(String name, {String? id}) {
+  /// Checks a category name; [id] is the category being renamed, if any.
+  String? validateCategory(String name, {String? id}) {
     name = normalizedVendorName(name);
     if (name.isEmpty || name.length > 80) {
       return 'Use a category name of 1–80 characters.';
@@ -325,15 +326,36 @@ class VendorCatalog extends ChangeNotifier {
     )) {
       return 'This category already exists.';
     }
-    final index = _categories.indexWhere((category) => category.id == id);
-    final category = VendorFoodCategory(id ?? newId('category'), name);
+    return null;
+  }
+
+  String? saveCategory(String name, {String? id}) {
+    final error = validateCategory(name, id: id);
+    if (error != null) return error;
+    putCategory(VendorFoodCategory(
+      id ?? newId('category'),
+      normalizedVendorName(name),
+    ));
+    return null;
+  }
+
+  /// Adds or replaces [category] without checks, e.g. after Supabase saved it.
+  void putCategory(VendorFoodCategory category) {
+    final index = _categories.indexWhere((item) => item.id == category.id);
     if (index < 0) {
       _categories.add(category);
     } else {
       _categories[index] = category;
     }
     notifyListeners();
-    return null;
+  }
+
+  /// Replaces every category with [categories] (loaded from Supabase).
+  void replaceCategories(List<VendorFoodCategory> categories) {
+    _categories
+      ..clear()
+      ..addAll(categories);
+    notifyListeners();
   }
 
   void removeCategory(String id) {
