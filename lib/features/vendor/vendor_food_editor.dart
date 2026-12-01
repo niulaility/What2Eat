@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import 'vendor_catalog.dart';
 import 'vendor_customization_editor.dart';
+import 'vendor_food_repository.dart';
 import 'vendor_ui.dart';
 
 class VendorFoodEditor extends StatefulWidget {
@@ -14,11 +15,16 @@ class VendorFoodEditor extends StatefulWidget {
     this.food,
     this.initialCategoryId,
     this.pickImage,
+    this.repository,
   });
   final VendorCatalog catalog;
   final VendorFood? food;
   final String? initialCategoryId;
   final Future<XFile?> Function()? pickImage;
+
+  /// When set, saving writes to Supabase. Category and customizations are
+  /// not managed there yet, so those sections are hidden and left unchanged.
+  final VendorFoodRepository? repository;
   @override
   State<VendorFoodEditor> createState() => _VendorFoodEditorState();
 }
@@ -38,7 +44,9 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
     widget.food?.groups ?? [],
   );
   bool _picking = false;
+  bool _saving = false;
   String? _error;
+  bool get _live => widget.repository != null;
 
   Future<void> _pickImage() async {
     if (_picking) return;
@@ -130,8 +138,45 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
     _groups.insert(newIndex, group);
   });
 
-  void _save() {
-    if (_picking || !_form.currentState!.validate()) return;
+  Future<void> _save() async {
+    if (_picking || _saving || !_form.currentState!.validate()) return;
+    final repository = widget.repository;
+    if (repository != null) {
+      final food = VendorFood(
+        // Supabase creates the id of a new item.
+        id: widget.food?.id ?? '',
+        name: normalizedVendorName(_name),
+        description: _description.trim(),
+        price: double.parse(_price),
+        // Not editable yet: kept as they are.
+        categoryId: widget.food?.categoryId,
+        groups: widget.food?.groups ?? const [],
+        imageUrl: _url,
+      );
+      final invalid = widget.catalog.validateFood(food, checkCategory: false);
+      if (invalid != null) {
+        setState(() => _error = invalid);
+        return;
+      }
+      setState(() {
+        _saving = true;
+        _error = null;
+      });
+      try {
+        final saved = await repository.saveFood(
+          food,
+          isNew: widget.food == null,
+          newImage: _image,
+        );
+        widget.catalog.putFood(saved);
+        if (mounted) Navigator.pop(context);
+      } on VendorFoodFailure catch (failure) {
+        if (mounted) setState(() => _error = failure.message);
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+      return;
+    }
     final error = widget.catalog.saveFood(
       VendorFood(
         id: widget.food?.id ?? widget.catalog.newId('food'),
@@ -225,6 +270,8 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                   onChanged: (value) => _price = value,
                   validator: vendorPriceError,
                 ),
+                // Categories are not connected to Supabase yet.
+                if (!_live) ...[
                 const SizedBox(height: 16),
                 DropdownButtonFormField<String>(
                   key: const ValueKey('food-category'),
@@ -245,6 +292,7 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                   onChanged: (value) =>
                       setState(() => _categoryId = value == '' ? null : value),
                 ),
+                ],
                 const SizedBox(height: 16),
                 TextFormField(
                   initialValue: _description,
@@ -257,6 +305,8 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                   ),
                   onChanged: (value) => _description = value,
                 ),
+                // Customizations are not connected to Supabase yet.
+                if (!_live) ...[
                 const SizedBox(height: 20),
                 VendorSectionTitle(
                   'Customizations',
@@ -358,6 +408,7 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                     );
                   },
                 ),
+                ],
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
@@ -369,10 +420,10 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                 const SizedBox(height: 20),
                 FilledButton(
                   key: const ValueKey('save-food'),
-                  onPressed: _picking ? null : _save,
-                  child: const Text('Save food item'),
+                  onPressed: _picking || _saving ? null : _save,
+                  child: Text(_saving ? 'Saving…' : 'Save food item'),
                 ),
-                const VendorPreviewNote(),
+                if (!_live) const VendorPreviewNote(),
               ],
             ),
           ),

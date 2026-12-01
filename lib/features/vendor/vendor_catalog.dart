@@ -357,12 +357,15 @@ class VendorCatalog extends ChangeNotifier {
     notifyListeners();
   }
 
-  String? saveFood(VendorFood food) {
+  /// Checks [food] before saving. [checkCategory] is false for items saved to
+  /// Supabase, whose categories are not loaded yet.
+  String? validateFood(VendorFood food, {bool checkCategory = true}) {
     if (normalizedVendorName(food.name).isEmpty) return 'Enter a food name.';
     if (!food.price.isFinite || food.price < 0 || food.price > 99999999.99) {
       return 'Enter a valid food price.';
     }
-    if (food.categoryId != null &&
+    if (checkCategory &&
+        food.categoryId != null &&
         !_categories.any((category) => category.id == food.categoryId)) {
       return 'Choose an existing category.';
     }
@@ -374,6 +377,18 @@ class VendorCatalog extends ChangeNotifier {
         return 'Customization groups must have different names.';
       }
     }
+    return null;
+  }
+
+  String? saveFood(VendorFood food) {
+    final error = validateFood(food);
+    if (error != null) return error;
+    putFood(food);
+    return null;
+  }
+
+  /// Adds or replaces [food] without checks, e.g. after Supabase saved it.
+  void putFood(VendorFood food) {
     final index = _foods.indexWhere((item) => item.id == food.id);
     if (index < 0) {
       _foods.add(food);
@@ -381,7 +396,6 @@ class VendorCatalog extends ChangeNotifier {
       _foods[index] = food;
     }
     notifyListeners();
-    return null;
   }
 
   /// Replaces every food item with [foods] (the vendor's items loaded from

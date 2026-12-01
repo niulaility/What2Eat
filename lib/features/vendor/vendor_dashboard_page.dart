@@ -56,11 +56,6 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   bool _foodsLoading = false;
   String? _foodsError;
 
-  /// Creating, editing and removing food items is not saved to Supabase yet,
-  /// so these buttons are turned off while food items come from Supabase.
-  /// They stay on for the local preview used by widget tests.
-  bool get _foodEditingEnabled => _foodRepository == null;
-
   /// Categories are not loaded from Supabase yet: while food items come from
   /// Supabase the category chips are shown but do not filter (All stays
   /// selected), and adding or editing categories is turned off.
@@ -179,6 +174,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
             child: VendorFoodEditor(
               catalog: _catalog,
               food: food,
+              repository: _foodRepository,
               initialCategoryId:
                   _catalog.categories.any(
                     (category) => category.id == _category,
@@ -288,14 +284,36 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   }
 
   Future<void> _removeFood(VendorFood food) async {
-    if (await vendorConfirm(
+    final repository = _foodRepository;
+    if (repository == null) {
+      if (await vendorConfirm(
+        context,
+        title: 'Remove food item?',
+        action: 'Remove',
+        message:
+            'Remove “${food.name}” from this preview and its menus? Menus left without food will become drafts. No database records will change.',
+      )) {
+        _catalog.removeFood(food.id);
+      }
+      return;
+    }
+    final confirmed = await vendorConfirm(
       context,
-      title: 'Remove food item?',
-      action: 'Remove',
+      title: 'Delete food item?',
+      action: 'Delete',
       message:
-          'Remove “${food.name}” from this preview and its menus? Menus left without food will become drafts. No database records will change.',
-    )) {
+          'Delete “${food.name}”? It will also be removed from any menus that include it. This cannot be undone.',
+    );
+    if (!mounted || !confirmed) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await repository.deleteFood(food.id);
       _catalog.removeFood(food.id);
+      messenger.showSnackBar(
+        SnackBar(content: Text('“${food.name}” was deleted.')),
+      );
+    } on VendorFoodFailure catch (failure) {
+      messenger.showSnackBar(SnackBar(content: Text(failure.message)));
     }
   }
 
@@ -398,7 +416,9 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                         2 => _foodsPage(),
                         _ => _home(),
                       },
-                      const VendorPreviewNote(),
+                      // Food items are saved to Supabase; the rest is local.
+                      if (!(_tab == 2 && _foodRepository != null))
+                        const VendorPreviewNote(),
                     ],
                   ),
                 ),
@@ -970,7 +990,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
         const SizedBox(height: 16),
         FilledButton.icon(
           key: const ValueKey('vendor-create-food'),
-          onPressed: _foodEditingEnabled ? _editFood : null,
+          onPressed: _editFood,
           style: FilledButton.styleFrom(
             backgroundColor: VendorColors.green,
             foregroundColor: VendorColors.cream,
@@ -1067,7 +1087,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
             IconButton(
               key: ValueKey('edit-food-${food.id}'),
               tooltip: 'Edit ${food.name}',
-              onPressed: _foodEditingEnabled ? () => _editFood(food) : null,
+              onPressed: () => _editFood(food),
               // Set on the button, not the Icon, so it greys out when off.
               color: VendorColors.green,
               icon: const Icon(Icons.edit_outlined),
@@ -1075,7 +1095,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
             IconButton(
               key: ValueKey('remove-food-${food.id}'),
               tooltip: 'Remove ${food.name}',
-              onPressed: _foodEditingEnabled ? () => _removeFood(food) : null,
+              onPressed: () => _removeFood(food),
               color: VendorColors.danger,
               icon: const Icon(Icons.delete_outline),
             ),
