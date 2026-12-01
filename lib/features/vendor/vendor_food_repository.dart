@@ -22,12 +22,12 @@ abstract interface class VendorFoodRepository {
   Future<List<VendorFood>> loadFoods();
 
   /// Creates [food] when [previous] is null, otherwise updates its name,
-  /// price, description and photo. [newImage] is a newly chosen photo to
+  /// price, description, category and photo. [newImage] is a newly chosen photo to
   /// upload; otherwise [VendorFood.imageUrl] is kept (null removes the
   /// photo). Customization groups and options are made to match
   /// [VendorFood.groups]: ones missing from it are deleted, ones from
-  /// [previous] are updated and the rest are inserted, in list order. The
-  /// category is not changed. Returns the item as saved in the database.
+  /// [previous] are updated and the rest are inserted, in list order.
+  /// Returns the item as saved in the database.
   Future<VendorFood> saveFood(
     VendorFood food, {
     required VendorFood? previous,
@@ -162,15 +162,13 @@ class SupabaseVendorFoodRepository implements VendorFoodRepository {
       'description': description.isEmpty ? null : description,
       'price': food.price,
       'image_url': imageUrl,
+      // Null means Uncategorized.
+      'category_id': food.categoryId,
     };
     final row = isNew
         ? await _client
               .from('food_items')
-              .insert({
-                ...values,
-                'vendor_id': vendorId,
-                'category_id': food.categoryId,
-              })
+              .insert({...values, 'vendor_id': vendorId})
               .select(_columns)
               .single()
         : await _client

@@ -379,8 +379,8 @@ class VendorCatalog extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Checks [food] before saving. [checkCategory] is false for items saved to
-  /// Supabase, whose categories are not loaded yet.
+  /// Checks [food] before saving. With [checkCategory], its category must be
+  /// one of [categories].
   String? validateFood(VendorFood food, {bool checkCategory = true}) {
     if (normalizedVendorName(food.name).isEmpty) return 'Enter a food name.';
     if (!food.price.isFinite || food.price < 0 || food.price > 99999999.99) {
