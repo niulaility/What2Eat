@@ -73,6 +73,7 @@ class _VendorMenuFoodSelectionPageState
                   VendorFoodImage(
                     bytes: food.imageBytes,
                     asset: food.assetImage,
+                    url: food.imageUrl,
                     size: 64,
                   ),
                   const SizedBox(width: 12),

@@ -71,6 +71,7 @@ class _VendorFoodPreviewState extends State<VendorFoodPreview> {
                 child: VendorFoodImage(
                   bytes: widget.food.imageBytes,
                   asset: widget.food.assetImage,
+                  url: widget.food.imageUrl,
                   size: 210,
                 ),
               ),

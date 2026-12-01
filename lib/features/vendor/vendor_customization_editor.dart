@@ -311,7 +311,6 @@ class _VendorCustomizationEditorState extends State<VendorCustomizationEditor> {
                   onPressed: _save,
                   child: const Text('Save customization'),
                 ),
-                const VendorPreviewNote(),
               ],
             ),
           ),
