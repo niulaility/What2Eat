@@ -41,20 +41,40 @@ class _VendorMenuFoodSelectionPageState
     final selection = widget.selection.toList();
     final unavailable = _unavailable.where(widget.selection.contains).toList();
     final repository = widget.scheduleRepository;
-    if (!publish && repository != null) {
+    if (repository != null) {
+      if (widget.draft.isPublished) {
+        setState(() => _error = 'This menu is already published.');
+        return;
+      }
       final draft = widget.draft.copyWith(
         foodIds: selection,
         unavailableFoodIds: unavailable,
         isPublished: false,
       );
-      final error = widget.catalog.validateMenuSchedule(draft);
+      final error = publish
+          ? widget.catalog.validateMenu(draft)
+          : widget.catalog.validateMenuSchedule(draft);
       setState(() => _error = error);
       if (error != null) return;
       setState(() => _saving = true);
       try {
-        await repository.saveDraft(draft, create: widget.isNewMenu);
+        VendorMenu saved;
+        if (publish) {
+          saved = await repository.publishMenu(
+            draft.id,
+            draft: draft,
+            create: widget.isNewMenu,
+          );
+        } else {
+          await repository.saveDraft(draft, create: widget.isNewMenu);
+          saved = draft;
+        }
         if (!mounted) return;
-        widget.catalog.putMenu(draft);
+        widget.catalog.putMenu(saved);
+        if (publish) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('Menu published.')));
+        }
         Navigator.pop(context, true);
       } on VendorMenuScheduleFailure catch (failure) {
         if (mounted) setState(() => _error = failure.message);
@@ -296,7 +316,11 @@ class _VendorMenuFoodSelectionPageState
                   ],
                 ),
                 VendorPreviewNote(
-                  message: widget.scheduleRepository == null ? null : 'Save draft stores the schedule and food choices. Publish is a preview.',
+                  message: widget.scheduleRepository == null
+                      ? null
+                      : widget.draft.isPublished
+                      ? 'Editing published menus is unavailable.'
+                      : 'Publish makes this menu visible to customers.',
                 ),
               ],
             ),

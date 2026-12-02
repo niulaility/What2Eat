@@ -63,7 +63,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       (widget.catalog == null ? VendorMenuScheduleRepository() : null);
   bool _menusLoading = false;
   String? _menusError;
-  final _deletingDrafts = <String>{};
+  final _busyMenus = <String>{};
 
   void _selectCategory(String? id) => setState(() => _category = id);
 
@@ -295,17 +295,38 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
 
   Future<void> _publish(VendorMenu menu) async {
     const action = 'Publish';
+    if (_busyMenus.contains(menu.id)) return;
+    final repository = _scheduleRepository;
     final confirmed = await vendorConfirm(
       context,
       title: '$action menu?',
       action: action,
-      message:
-          '${menu.session.label} · ${vendorDate(menu.date)}\n\nThis changes the local preview only. It will not publish or remove a menu for real customers.',
+      message: '${menu.session.label} · ${vendorDate(menu.date)}\n\n'
+          '${repository == null ? 'This changes the local preview only.' : 'Customers will see this meal session. The menu opens during its scheduled ordering window.'}',
     );
     if (!mounted || !confirmed) return;
-    final error = _catalog.setPublished(menu.id, true);
+    String message;
+    if (repository == null) {
+      message = _catalog.setPublished(menu.id, true) ??
+          'Menu published in the local preview.';
+    } else {
+      if (!_busyMenus.add(menu.id)) return;
+      setState(() {});
+      try {
+        final published = await repository.publishMenu(menu.id);
+        if (!mounted) return;
+        _catalog.putMenu(published);
+        message = 'Menu published.';
+      } on VendorMenuScheduleFailure catch (failure) {
+        message = failure.message;
+      } finally {
+        _busyMenus.remove(menu.id);
+        if (mounted) setState(() {});
+      }
+    }
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(error ?? 'Menu published in the local preview.')),
+      SnackBar(content: Text(message)),
     );
   }
 
@@ -325,7 +346,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
 
   Future<void> _deleteMenu(VendorMenu menu) async {
     final repository = menu.isPublished ? null : _scheduleRepository;
-    if (_deletingDrafts.contains(menu.id)) return;
+    if (_busyMenus.contains(menu.id)) return;
     final session = menu.session.label.toLowerCase();
     final confirmed = await vendorConfirm(
       context,
@@ -337,7 +358,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     );
     if (!mounted || !confirmed) return;
     if (repository != null) {
-      if (!_deletingDrafts.add(menu.id)) return;
+      if (!_busyMenus.add(menu.id)) return;
       setState(() {});
       try {
         await repository.deleteDraft(menu.id);
@@ -348,7 +369,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
         }
         return;
       } finally {
-        _deletingDrafts.remove(menu.id);
+        _busyMenus.remove(menu.id);
         if (mounted) setState(() {});
       }
       if (!mounted) return;
@@ -505,7 +526,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                       if (!(_tab == 2 && _foodRepository != null))
                         VendorPreviewNote(
                           message: _scheduleRepository != null && _tab != 2
-                              ? 'Menu drafts are saved to Supabase.'
+                              ? 'Drafts and published menus are saved to Supabase.'
                               : null,
                         ),
                     ],
@@ -817,6 +838,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   }
 
   Widget _menuCard(VendorMenu menu) {
+    final busy = _busyMenus.contains(menu.id);
     final now = DateTime.now();
     final active = matchesVendorMenuFilter(menu, VendorMenuFilter.active, now);
     final status = !menu.isPublished
@@ -830,7 +852,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       FilledButton(
         key: ValueKey('edit-${menu.id}'),
         style: vendorActionStyle(),
-        onPressed: () => _editMenu(menu),
+        onPressed: busy ? null : () => _editMenu(menu),
         child: const Text('Edit'),
       ),
       if (!menu.isPublished)
@@ -840,7 +862,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
             background: VendorColors.gold,
             foreground: VendorColors.ink,
           ),
-          onPressed: () => _publish(menu),
+          onPressed: busy ? null : () => _publish(menu),
           child: const Text('Publish'),
         ),
       if (_menuFilter != VendorMenuFilter.published && active)
@@ -969,7 +991,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                 background: VendorColors.dangerSurface,
                 foreground: VendorColors.danger,
               ),
-              onPressed: _deletingDrafts.contains(menu.id)
+              onPressed: busy
                   ? null
                   : () => _deleteMenu(menu),
               child: const Text('Delete'),
