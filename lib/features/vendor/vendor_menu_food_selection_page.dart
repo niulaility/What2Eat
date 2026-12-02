@@ -38,9 +38,15 @@ class _VendorMenuFoodSelectionPageState
 
   Future<void> _save({required bool publish}) async {
     if (_saving) return;
+    final selection = widget.selection.toList();
+    final unavailable = _unavailable.where(widget.selection.contains).toList();
     final repository = widget.scheduleRepository;
     if (!publish && repository != null) {
-      final draft = widget.draft.copyWith(isPublished: false);
+      final draft = widget.draft.copyWith(
+        foodIds: selection,
+        unavailableFoodIds: unavailable,
+        isPublished: false,
+      );
       final error = widget.catalog.validateMenuSchedule(draft);
       setState(() => _error = error);
       if (error != null) return;
@@ -59,10 +65,8 @@ class _VendorMenuFoodSelectionPageState
     }
     final error = widget.catalog.saveMenu(
       widget.draft.copyWith(
-        foodIds: widget.selection.toList(),
-        unavailableFoodIds: _unavailable
-            .where(widget.selection.contains)
-            .toList(),
+        foodIds: selection,
+        unavailableFoodIds: unavailable,
         isPublished: publish,
       ),
     );
@@ -125,15 +129,17 @@ class _VendorMenuFoodSelectionPageState
                   ),
                 ],
               ),
-              onChanged: (value) => setState(() {
-                if (value == true) {
-                  widget.selection.add(food.id);
-                } else {
-                  widget.selection.remove(food.id);
-                  _unavailable.remove(food.id);
-                }
-                _error = null;
-              }),
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() {
+                      if (value == true) {
+                        widget.selection.add(food.id);
+                      } else {
+                        widget.selection.remove(food.id);
+                        _unavailable.remove(food.id);
+                      }
+                      _error = null;
+                    }),
             ),
             if (selected) ...[
               const Divider(
@@ -155,13 +161,15 @@ class _VendorMenuFoodSelectionPageState
                 ),
                 value: !_unavailable.contains(food.id),
                 activeTrackColor: VendorColors.green,
-                onChanged: (available) => setState(() {
-                  if (available) {
-                    _unavailable.remove(food.id);
-                  } else {
-                    _unavailable.add(food.id);
-                  }
-                }),
+                onChanged: _saving
+                    ? null
+                    : (available) => setState(() {
+                        if (available) {
+                          _unavailable.remove(food.id);
+                        } else {
+                          _unavailable.add(food.id);
+                        }
+                      }),
               ),
             ],
           ],
@@ -288,7 +296,7 @@ class _VendorMenuFoodSelectionPageState
                   ],
                 ),
                 VendorPreviewNote(
-                  message: widget.scheduleRepository == null ? null : 'Save draft stores the schedule. Food choices and Publish are previews.',
+                  message: widget.scheduleRepository == null ? null : 'Save draft stores the schedule and food choices. Publish is a preview.',
                 ),
               ],
             ),

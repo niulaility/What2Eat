@@ -141,7 +141,7 @@ void main() {
   );
 
   testWidgets(
-    'Existing Save draft button saves only the schedule and retries',
+    'Save draft keeps food selection and availability when retrying',
     (tester) async {
       final schedules = _TestScheduleRepository();
       await openVendor(tester, catalog, schedules: schedules);
@@ -153,6 +153,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(schedules.attempts, isEmpty);
       await tester.tap(find.byKey(const ValueKey('menu-food-food-1')));
+      await tester.pumpAndSettle();
+      final availability = find.byKey(
+        const ValueKey('menu-food-availability-food-1'),
+      );
+      await reveal(tester, availability, 'menu-food-scroll');
+      await tester.tap(availability);
       await tester.pumpAndSettle();
       final save = find.byKey(const ValueKey('save-menu'));
       await reveal(tester, save, 'menu-food-scroll');
@@ -171,7 +177,8 @@ void main() {
       expect(draft.deliveryStart, 720);
       expect(draft.deliveryEnd, 780);
       expect(draft.isPublished, isFalse);
-      expect(draft.foodIds, isEmpty);
+      expect(draft.foodIds, ['food-1']);
+      expect(draft.unavailableFoodIds, ['food-1']);
       await tester.tap(find.byKey(const ValueKey('vendor-tab-Menus')));
       await tester.pumpAndSettle();
       expect(find.byKey(ValueKey('vendor-menu-${draft.id}')), findsOneWidget);
