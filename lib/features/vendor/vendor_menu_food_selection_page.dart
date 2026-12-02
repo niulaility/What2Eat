@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'vendor_catalog.dart';
+import 'vendor_menu_schedule_repository.dart';
 import 'vendor_ui.dart';
 
 class VendorMenuFoodSelectionPage extends StatefulWidget {
@@ -10,6 +11,8 @@ class VendorMenuFoodSelectionPage extends StatefulWidget {
     required this.draft,
     required this.selection,
     this.unavailableSelection,
+    this.scheduleRepository,
+    this.isNewMenu = false,
   });
 
   final VendorCatalog catalog;
@@ -17,6 +20,8 @@ class VendorMenuFoodSelectionPage extends StatefulWidget {
   // Shared only with the unsaved editor so Back preserves the selection.
   final Set<String> selection;
   final Set<String>? unavailableSelection;
+  final VendorMenuScheduleRepository? scheduleRepository;
+  final bool isNewMenu;
 
   @override
   State<VendorMenuFoodSelectionPage> createState() =>
@@ -27,10 +32,31 @@ class _VendorMenuFoodSelectionPageState
     extends State<VendorMenuFoodSelectionPage> {
   String? _error;
   String? _category;
+  bool _saving = false;
   late final Set<String> _unavailable =
       widget.unavailableSelection ?? widget.draft.unavailableFoodIds.toSet();
 
-  void _save({required bool publish}) {
+  Future<void> _save({required bool publish}) async {
+    if (_saving) return;
+    final repository = widget.scheduleRepository;
+    if (!publish && repository != null) {
+      final draft = widget.draft.copyWith(isPublished: false);
+      final error = widget.catalog.validateMenuSchedule(draft);
+      setState(() => _error = error);
+      if (error != null) return;
+      setState(() => _saving = true);
+      try {
+        await repository.saveDraft(draft, create: widget.isNewMenu);
+        if (!mounted) return;
+        widget.catalog.putMenu(draft);
+        Navigator.pop(context, true);
+      } on VendorMenuScheduleFailure catch (failure) {
+        if (mounted) setState(() => _error = failure.message);
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+      return;
+    }
     final error = widget.catalog.saveMenu(
       widget.draft.copyWith(
         foodIds: widget.selection.toList(),
@@ -145,122 +171,127 @@ class _VendorMenuFoodSelectionPageState
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: VendorColors.cream,
-    appBar: AppBar(
-      title: const Text('Menu food items'),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: Scaffold(
       backgroundColor: VendorColors.cream,
-    ),
-    body: SingleChildScrollView(
-      key: const ValueKey('menu-food-scroll'),
-      padding: const EdgeInsets.all(16),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 700),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Select food items',
-                style: vendorText(20, weight: FontWeight.w600),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Choose which items customers can order from this menu.',
-                style: vendorText(14, color: VendorColors.muted),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ChoiceChip(
-                    shape: const StadiumBorder(),
-                    key: const ValueKey('menu-category-all'),
-                    label: const Text('All'),
-                    selected: _category == null,
-                    onSelected: (_) => setState(() => _category = null),
-                  ),
-                  for (final category in widget.catalog.categories)
+      appBar: AppBar(
+        title: const Text('Menu food items'),
+        backgroundColor: VendorColors.cream,
+      ),
+      body: SingleChildScrollView(
+        key: const ValueKey('menu-food-scroll'),
+        padding: const EdgeInsets.all(16),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 700),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Select food items',
+                  style: vendorText(20, weight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Choose which items customers can order from this menu.',
+                  style: vendorText(14, color: VendorColors.muted),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
                     ChoiceChip(
                       shape: const StadiumBorder(),
-                      key: ValueKey('menu-category-${category.id}'),
-                      label: Text(category.name),
-                      selected: _category == category.id,
-                      onSelected: (_) =>
-                          setState(() => _category = category.id),
+                      key: const ValueKey('menu-category-all'),
+                      label: const Text('All'),
+                      selected: _category == null,
+                      onSelected: (_) => setState(() => _category = null),
                     ),
-                  if (widget.catalog.foods.any(
-                    (food) => food.categoryId == null,
-                  ))
-                    ChoiceChip(
-                      shape: const StadiumBorder(),
-                      key: const ValueKey('menu-category-uncategorized'),
-                      label: const Text('Uncategorized'),
-                      selected: _category == '',
-                      onSelected: (_) => setState(() => _category = ''),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Text(
-                '${widget.selection.length} selected',
-                style: vendorText(14),
-              ),
-              const SizedBox(height: 12),
-              if (widget.catalog.foods.isEmpty)
-                const Text('Add a food item in Food before creating a menu.'),
-              if (widget.catalog.foods.isNotEmpty &&
-                  !widget.catalog.foods.any(
-                    (food) =>
-                        _category == null ||
-                        (food.categoryId ?? '') == _category,
-                  ))
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Text(
-                    'No food items in this category yet.',
-                    style: vendorText(14, color: VendorColors.muted),
-                  ),
-                ),
-              for (final food in widget.catalog.foods)
-                if (_category == null || (food.categoryId ?? '') == _category)
-                  _foodCard(food),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(
-                    _error!,
-                    style: const TextStyle(color: Colors.red),
-                  ),
-                ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton(
-                      key: const ValueKey('save-menu'),
-                      style: vendorActionStyle(),
-                      onPressed: () => _save(publish: false),
-                      child: const Text('Save draft'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      key: const ValueKey('publish-menu'),
-                      style: vendorActionStyle(
-                        background: VendorColors.gold,
-                        foreground: VendorColors.ink,
+                    for (final category in widget.catalog.categories)
+                      ChoiceChip(
+                        shape: const StadiumBorder(),
+                        key: ValueKey('menu-category-${category.id}'),
+                        label: Text(category.name),
+                        selected: _category == category.id,
+                        onSelected: (_) =>
+                            setState(() => _category = category.id),
                       ),
-                      onPressed: () => _save(publish: true),
-                      child: const Text('Publish'),
+                    if (widget.catalog.foods.any(
+                      (food) => food.categoryId == null,
+                    ))
+                      ChoiceChip(
+                        shape: const StadiumBorder(),
+                        key: const ValueKey('menu-category-uncategorized'),
+                        label: const Text('Uncategorized'),
+                        selected: _category == '',
+                        onSelected: (_) => setState(() => _category = ''),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  '${widget.selection.length} selected',
+                  style: vendorText(14),
+                ),
+                const SizedBox(height: 12),
+                if (widget.catalog.foods.isEmpty)
+                  const Text('Add a food item in Food before creating a menu.'),
+                if (widget.catalog.foods.isNotEmpty &&
+                    !widget.catalog.foods.any(
+                      (food) =>
+                          _category == null ||
+                          (food.categoryId ?? '') == _category,
+                    ))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(
+                      'No food items in this category yet.',
+                      style: vendorText(14, color: VendorColors.muted),
                     ),
                   ),
-                ],
-              ),
-              const VendorPreviewNote(),
-            ],
+                for (final food in widget.catalog.foods)
+                  if (_category == null || (food.categoryId ?? '') == _category)
+                    _foodCard(food),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(color: Colors.red),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton(
+                        key: const ValueKey('save-menu'),
+                        style: vendorActionStyle(),
+                        onPressed: _saving ? null : () => _save(publish: false),
+                        child: const Text('Save draft'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        key: const ValueKey('publish-menu'),
+                        style: vendorActionStyle(
+                          background: VendorColors.gold,
+                          foreground: VendorColors.ink,
+                        ),
+                        onPressed: _saving ? null : () => _save(publish: true),
+                        child: const Text('Publish'),
+                      ),
+                    ),
+                  ],
+                ),
+                VendorPreviewNote(
+                  message: widget.scheduleRepository == null ? null : 'Save draft stores the schedule. Food choices and Publish are previews.',
+                ),
+              ],
+            ),
           ),
         ),
       ),

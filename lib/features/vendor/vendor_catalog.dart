@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-enum VendorMealSession { breakfast, lunch, dinner }
+enum VendorMealSession { breakfast, lunch, dinner, supper }
 
 enum VendorMenuFilter { all, active, today, draft, published }
 
@@ -332,10 +332,9 @@ class VendorCatalog extends ChangeNotifier {
   String? saveCategory(String name, {String? id}) {
     final error = validateCategory(name, id: id);
     if (error != null) return error;
-    putCategory(VendorFoodCategory(
-      id ?? newId('category'),
-      normalizedVendorName(name),
-    ));
+    putCategory(
+      VendorFoodCategory(id ?? newId('category'), normalizedVendorName(name)),
+    );
     return null;
   }
 
@@ -423,10 +422,14 @@ class VendorCatalog extends ChangeNotifier {
   /// Replaces every food item with [foods] (the vendor's items loaded from
   /// Supabase). Local menus keep only food items that still exist, and a
   /// menu left without food becomes a draft, as in [removeFood].
-  void replaceFoods(List<VendorFood> foods) {
+  void replaceFoods(List<VendorFood> foods, {bool updatePreviewMenus = true}) {
     _foods
       ..clear()
       ..addAll(foods);
+    if (!updatePreviewMenus) {
+      notifyListeners();
+      return;
+    }
     final ids = {for (final food in foods) food.id};
     for (var i = 0; i < _menus.length; i++) {
       final kept = _menus[i].foodIds.where(ids.contains).toList();
@@ -439,13 +442,15 @@ class VendorCatalog extends ChangeNotifier {
     notifyListeners();
   }
 
-  void removeFood(String id) {
+  void removeFood(String id, {bool updatePreviewMenus = true}) {
     _foods.removeWhere((food) => food.id == id);
     for (var i = 0; i < _menus.length; i++) {
       final ids = _menus[i].foodIds.where((foodId) => foodId != id).toList();
       _menus[i] = _menus[i].copyWith(
         foodIds: ids,
-        isPublished: ids.isEmpty ? false : _menus[i].isPublished,
+        isPublished: updatePreviewMenus && ids.isEmpty
+            ? false
+            : _menus[i].isPublished,
       );
     }
     notifyListeners();
@@ -496,6 +501,18 @@ class VendorCatalog extends ChangeNotifier {
   String? saveMenu(VendorMenu menu) {
     final error = validateMenu(menu);
     if (error != null) return error;
+    putMenu(menu);
+    return null;
+  }
+
+  void replaceMenus(List<VendorMenu> menus) {
+    _menus
+      ..clear()
+      ..addAll(menus);
+    notifyListeners();
+  }
+
+  void putMenu(VendorMenu menu) {
     final index = _menus.indexWhere((other) => other.id == menu.id);
     if (index < 0) {
       _menus.add(menu);
@@ -503,7 +520,6 @@ class VendorCatalog extends ChangeNotifier {
       _menus[index] = menu;
     }
     notifyListeners();
-    return null;
   }
 
   String? setPublished(String id, bool published) {

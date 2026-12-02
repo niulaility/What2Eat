@@ -3,11 +3,18 @@ import 'package:flutter/material.dart';
 import 'vendor_catalog.dart';
 import 'vendor_ui.dart';
 import 'vendor_menu_food_selection_page.dart';
+import 'vendor_menu_schedule_repository.dart';
 
 class VendorMenuEditor extends StatefulWidget {
-  const VendorMenuEditor({super.key, required this.catalog, this.menu});
+  const VendorMenuEditor({
+    super.key,
+    required this.catalog,
+    this.menu,
+    this.scheduleRepository,
+  });
   final VendorCatalog catalog;
   final VendorMenu? menu;
+  final VendorMenuScheduleRepository? scheduleRepository;
   @override
   State<VendorMenuEditor> createState() => _VendorMenuEditorState();
 }
@@ -23,6 +30,11 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
     ...?widget.menu?.unavailableFoodIds,
   };
   String? _error;
+  late final String _draftId =
+      widget.menu?.id ??
+      (widget.scheduleRepository == null
+          ? widget.catalog.newId('menu')
+          : VendorMenuScheduleRepository.newDraftId());
 
   @override
   void initState() {
@@ -93,7 +105,7 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
 
   Future<void> _next() async {
     final draft = VendorMenu(
-      id: widget.menu?.id ?? widget.catalog.newId('menu'),
+      id: _draftId,
       date: _date,
       session: _session,
       openingAt: _opening,
@@ -116,6 +128,8 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
             draft: draft,
             selection: _foods,
             unavailableSelection: _unavailableFoods,
+            scheduleRepository: widget.scheduleRepository,
+            isNewMenu: widget.menu == null,
           ),
         ),
       ),
@@ -193,7 +207,9 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
                 menuStyle: const MenuStyle(alignment: Alignment.bottomLeft),
                 dropdownMenuEntries: [
                   for (final session in VendorMealSession.values)
-                    DropdownMenuEntry(value: session, label: session.label),
+                    if (session != VendorMealSession.supper ||
+                        widget.menu?.session == session)
+                      DropdownMenuEntry(value: session, label: session.label),
                 ],
                 onSelected: (session) {
                   if (session == null) return;
@@ -204,6 +220,7 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
                         VendorMealSession.breakfast => 8 * 60,
                         VendorMealSession.lunch => 12 * 60,
                         VendorMealSession.dinner => 18 * 60,
+                        VendorMealSession.supper => 21 * 60,
                       };
                       _deliveryEnd = _deliveryStart + 60;
                       _closing = DateTime(
@@ -264,7 +281,11 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
                 onPressed: _next,
                 child: const Text('Next'),
               ),
-              const VendorPreviewNote(),
+              VendorPreviewNote(
+                message: widget.scheduleRepository == null
+                    ? null
+                    : 'Save draft stores the schedule in Supabase.',
+              ),
             ],
           ),
         ),

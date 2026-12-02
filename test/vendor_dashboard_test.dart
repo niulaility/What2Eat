@@ -12,6 +12,7 @@ import 'package:what2eat_starter/features/vendor/vendor_food_preview.dart';
 import 'package:what2eat_starter/features/vendor/vendor_food_editor.dart';
 import 'package:what2eat_starter/features/vendor/vendor_ui.dart';
 import 'package:what2eat_starter/features/vendor/vendor_menu_food_selection_page.dart';
+import 'package:what2eat_starter/features/vendor/vendor_menu_schedule_repository.dart';
 
 import 'support/profile_fixture.dart';
 
@@ -23,6 +24,7 @@ Future<void> openVendor(
   double scale = 1,
   bool reducedMotion = false,
   SampleProfileRepository? profiles,
+  VendorMenuScheduleRepository? schedules,
 }) async {
   tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
@@ -41,10 +43,41 @@ Future<void> openVendor(
         name: 'Aina Kitchen',
         catalog: catalog,
         profileRepository: profiles,
+        scheduleRepository: schedules,
       ),
     ),
   );
   await tester.pumpAndSettle();
+}
+
+class _TestScheduleRepository extends VendorMenuScheduleRepository {
+  VendorMenu? saved;
+  final attempts = <VendorMenu>[];
+  final deleteAttempts = <String>[];
+  bool failDelete = false;
+
+  @override
+  Future<List<VendorMenu>> loadMenus() async => [?saved];
+
+  @override
+  Future<void> saveDraft(VendorMenu menu, {required bool create}) async {
+    attempts.add(menu);
+    if (attempts.length == 1) {
+      throw const VendorMenuScheduleFailure(
+        'Connection interrupted. Try again.',
+      );
+    }
+    saved = menu;
+  }
+
+  @override
+  Future<void> deleteDraft(String menuId) async {
+    deleteAttempts.add(menuId);
+    if (failDelete) {
+      throw const VendorMenuScheduleFailure('Could not delete the draft.');
+    }
+    if (saved?.id == menuId) saved = null;
+  }
 }
 
 Future<void> reveal(
@@ -69,6 +102,82 @@ void main() {
   late VendorCatalog catalog;
   setUp(() => catalog = VendorCatalog());
   tearDown(() => catalog.dispose());
+
+  testWidgets(
+    'Delete draft keeps the card on failure and removes it on success',
+    (tester) async {
+      final draft = catalog.menus.firstWhere((menu) => !menu.isPublished);
+      final schedules = _TestScheduleRepository()
+        ..saved = draft
+        ..failDelete = true;
+      await openVendor(tester, catalog, schedules: schedules);
+      await tester.tap(find.byKey(const ValueKey('vendor-tab-Menus')));
+      await tester.pumpAndSettle();
+      final delete = find.byKey(ValueKey('delete-menu-${draft.id}'));
+
+      Future<void> confirmDelete() async {
+        await tester.ensureVisible(delete);
+        await tester.pumpAndSettle();
+        await tester.tap(delete);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.widgetWithText(FilledButton, 'Delete'),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await confirmDelete();
+      expect(find.text('Could not delete the draft.'), findsOneWidget);
+      expect(catalog.menus.single.id, draft.id);
+      schedules.failDelete = false;
+      await confirmDelete();
+      expect(schedules.deleteAttempts, [draft.id, draft.id]);
+      expect(await schedules.loadMenus(), isEmpty);
+      expect(catalog.menus, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'Existing Save draft button saves only the schedule and retries',
+    (tester) async {
+      final schedules = _TestScheduleRepository();
+      await openVendor(tester, catalog, schedules: schedules);
+      await tester.tap(find.text('Create menu'));
+      await tester.pumpAndSettle();
+      final next = find.text('Next');
+      await reveal(tester, next, 'menu-editor-scroll');
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      expect(schedules.attempts, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('menu-food-food-1')));
+      await tester.pumpAndSettle();
+      final save = find.byKey(const ValueKey('save-menu'));
+      await reveal(tester, save, 'menu-food-scroll');
+      expect(find.text('Publish'), findsOneWidget);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Connection interrupted. Try again.'), findsOneWidget);
+      expect(catalog.menus, isEmpty);
+      await reveal(tester, save, 'menu-food-scroll');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final draft = catalog.menus.single;
+      expect(draft.id, schedules.attempts.first.id);
+      expect(draft.session, VendorMealSession.lunch);
+      expect(draft.closingAt.isAfter(draft.openingAt), isTrue);
+      expect(draft.deliveryStart, 720);
+      expect(draft.deliveryEnd, 780);
+      expect(draft.isPublished, isFalse);
+      expect(draft.foodIds, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('vendor-tab-Menus')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey('vendor-menu-${draft.id}')), findsOneWidget);
+      expect(find.text('Publish'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'Draft has a full-width Delete below Edit and Publish with an inline session date',
@@ -653,7 +762,9 @@ void main() {
       find.byKey(const ValueKey('option-price-water')),
       '0.80',
     );
-    final availability = find.byKey(const ValueKey('option-availability-water'));
+    final availability = find.byKey(
+      const ValueKey('option-availability-water'),
+    );
     await tester.ensureVisible(availability);
     await tester.pumpAndSettle();
     await tester.tap(availability);
