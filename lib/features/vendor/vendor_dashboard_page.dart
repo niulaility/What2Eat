@@ -191,6 +191,17 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
 
   Future<void> _editMenu([VendorMenu? menu]) async {
     if (_menusLoading || _menusError != null) return;
+    if (_foodsLoading || _foodsError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_foodsError ?? 'Your food catalog is loading.'),
+          action: _foodsError == null
+              ? null
+              : SnackBarAction(label: 'Retry', onPressed: _loadFoods),
+        ),
+      );
+      return;
+    }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => Theme(

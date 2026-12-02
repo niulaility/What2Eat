@@ -12,6 +12,7 @@ class VendorMenuScheduleFailure implements Exception {
 class VendorMenuScheduleRepository {
   VendorMenuScheduleRepository([this.client]);
   final SupabaseClient? client;
+  static const _timeout = Duration(seconds: 20);
 
   static String newDraftId() {
     final random = Random.secure();
@@ -45,10 +46,7 @@ class VendorMenuScheduleRepository {
           'An active vendor account is required.',
         );
       }
-      return await request(
-        db,
-        vendor['id'] as String,
-      ).timeout(const Duration(seconds: 20));
+      return await request(db, vendor['id'] as String);
     } on VendorMenuScheduleFailure {
       rethrow;
     } on PostgrestException catch (error) {
@@ -74,7 +72,8 @@ class VendorMenuScheduleRepository {
         )
         .eq('vendor_id', vendorId)
         .order('menu_date')
-        .order('id');
+        .order('id')
+        .timeout(_timeout);
     return [
       for (final row in rows)
         VendorMenu(
@@ -104,56 +103,135 @@ class VendorMenuScheduleRepository {
 
   Future<void> saveDraft(VendorMenu menu, {required bool create}) =>
       _withVendor((db, vendorId) async {
-        final schedule = {
-          'menu_date': menu.date.toIso8601String().split('T').first,
-          'meal_session': menu.session.name,
-          'order_opening_at': menu.openingAt.toUtc().toIso8601String(),
-          'order_closing_at': menu.closingAt.toUtc().toIso8601String(),
-          'delivery_start_time': _time(menu.deliveryStart),
-          'delivery_end_time': _time(menu.deliveryEnd),
-        };
-        if (create) {
-          final inserted = await db
-              .from('menus')
-              .upsert(
-                {
-                  ...schedule,
-                  'id': menu.id,
-                  'vendor_id': vendorId,
-                  'is_published': false,
-                },
-                onConflict: 'id',
-                ignoreDuplicates: true,
-              )
-              .select('id');
-          if (inserted.isNotEmpty) return;
-          // Verify a retry after a lost response without overwriting the row.
-          final saved = await db
-              .from('menus')
+        final selected = menu.foodIds.toSet();
+        if (selected.isNotEmpty) {
+          final ownedFoods = await db
+              .from('food_items')
               .select('id')
-              .eq('id', menu.id)
               .eq('vendor_id', vendorId)
-              .eq('is_published', false)
-              .match(schedule)
-              .maybeSingle();
-          if (saved != null) return;
-          throw const VendorMenuScheduleFailure(
-            'This draft already exists. Reload menus before editing it.',
-          );
+              .inFilter('id', selected.toList())
+              .timeout(_timeout);
+          if (ownedFoods.length != selected.length) {
+            throw const VendorMenuScheduleFailure(
+              'Some selected foods are no longer in your catalog.',
+            );
+          }
         }
-        final updated = await db
-            .from('menus')
-            .update(schedule)
-            .eq('id', menu.id)
-            .eq('vendor_id', vendorId)
-            .eq('is_published', false)
-            .select('id');
-        if (updated.isEmpty) {
+        await _saveSchedule(db, vendorId, menu, create: create);
+        try {
+          await _saveFoodAssignments(db, menu, selected);
+        } on Exception {
           throw const VendorMenuScheduleFailure(
-            'This draft is no longer available to edit.',
+            'The schedule was saved, but food assignments may be incomplete. Tap Save draft to try again.',
           );
         }
       });
+
+  Future<void> _saveSchedule(
+    SupabaseClient db,
+    String vendorId,
+    VendorMenu menu, {
+    required bool create,
+  }) async {
+    final schedule = {
+      'menu_date': menu.date.toIso8601String().split('T').first,
+      'meal_session': menu.session.name,
+      'order_opening_at': menu.openingAt.toUtc().toIso8601String(),
+      'order_closing_at': menu.closingAt.toUtc().toIso8601String(),
+      'delivery_start_time': _time(menu.deliveryStart),
+      'delivery_end_time': _time(menu.deliveryEnd),
+    };
+    if (create) {
+      final inserted = await db
+          .from('menus')
+          .upsert(
+            {
+              ...schedule,
+              'id': menu.id,
+              'vendor_id': vendorId,
+              'is_published': false,
+            },
+            onConflict: 'id',
+            ignoreDuplicates: true,
+          )
+          .select('id')
+          .timeout(_timeout);
+      if (inserted.isNotEmpty) return;
+      // Verify a retry after a lost response without overwriting the row.
+      final saved = await db
+          .from('menus')
+          .select('id')
+          .eq('id', menu.id)
+          .eq('vendor_id', vendorId)
+          .eq('is_published', false)
+          .match(schedule)
+          .maybeSingle()
+          .timeout(_timeout);
+      if (saved != null) return;
+      throw const VendorMenuScheduleFailure(
+        'This draft already exists. Reload menus before editing it.',
+      );
+    }
+    final updated = await db
+        .from('menus')
+        .update(schedule)
+        .eq('id', menu.id)
+        .eq('vendor_id', vendorId)
+        .eq('is_published', false)
+        .select('id')
+        .timeout(_timeout);
+    if (updated.isEmpty) {
+      throw const VendorMenuScheduleFailure(
+        'This draft is no longer available to edit.',
+      );
+    }
+  }
+
+  Future<void> _saveFoodAssignments(
+    SupabaseClient db,
+    VendorMenu menu,
+    Set<String> selected,
+  ) async {
+    final rows = await db
+        .from('menu_items')
+        .select('food_item_id,is_available')
+        .eq('menu_id', menu.id)
+        .timeout(_timeout);
+    final existing = {
+      for (final row in rows)
+        row['food_item_id'] as String: row['is_available'] as bool,
+    };
+    final unavailable = menu.unavailableFoodIds.toSet();
+    final updates = [
+      for (final foodId in selected)
+        if (existing[foodId] != !unavailable.contains(foodId))
+          {
+            'menu_id': menu.id,
+            'food_item_id': foodId,
+            'is_available': !unavailable.contains(foodId),
+          },
+    ];
+    if (updates.isNotEmpty) {
+      await db
+          .from('menu_items')
+          .upsert(updates, onConflict: 'menu_id,food_item_id')
+          .timeout(_timeout);
+    }
+    final removed = existing.keys.toSet().difference(selected);
+    if (removed.isEmpty) return;
+    final deleted = await db
+        .from('menu_items')
+        .delete()
+        .eq('menu_id', menu.id)
+        .inFilter('food_item_id', removed.toList())
+        .select('food_item_id')
+        .timeout(_timeout);
+    if (deleted.length != removed.length) {
+      throw const VendorMenuScheduleFailure(
+        'Food assignments changed. Retry saving.',
+      );
+    }
+  }
 
   Future<void> deleteDraft(String menuId) => _withVendor((db, vendorId) async {
     final deleted = await db
@@ -162,7 +240,8 @@ class VendorMenuScheduleRepository {
         .eq('id', menuId)
         .eq('vendor_id', vendorId)
         .eq('is_published', false)
-        .select('id');
+        .select('id')
+        .timeout(_timeout);
     if (deleted.isEmpty) {
       throw const VendorMenuScheduleFailure(
         'This draft could not be deleted. Refresh your menu list.',
