@@ -22,8 +22,8 @@ class VendorFoodEditor extends StatefulWidget {
   final String? initialCategoryId;
   final Future<XFile?> Function()? pickImage;
 
-  /// When set, saving writes to Supabase. Category and customizations are
-  /// not managed there yet, so those sections are hidden and left unchanged.
+  /// When set, saving writes the item, its category and its customizations
+  /// to Supabase.
   final VendorFoodRepository? repository;
   @override
   State<VendorFoodEditor> createState() => _VendorFoodEditorState();
@@ -34,9 +34,16 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
   late String _name = widget.food?.name ?? '';
   late String _description = widget.food?.description ?? '';
   late String _price = widget.food?.price.toStringAsFixed(2) ?? '';
-  late String? _categoryId = widget.food != null
-      ? widget.food!.categoryId
-      : widget.initialCategoryId;
+  late String? _categoryId = _knownCategory(
+    widget.food != null ? widget.food!.categoryId : widget.initialCategoryId,
+  );
+
+  /// [id] if it is one of the vendor's categories, otherwise null
+  /// (Uncategorized), so the dropdown never holds a missing category.
+  String? _knownCategory(String? id) =>
+      widget.catalog.categories.any((category) => category.id == id)
+      ? id
+      : null;
   late Uint8List? _image = widget.food?.imageBytes;
   late String? _asset = widget.food?.assetImage;
   late String? _url = widget.food?.imageUrl;
@@ -153,12 +160,11 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
         name: normalizedVendorName(_name),
         description: _description.trim(),
         price: double.parse(_price),
-        // Not editable yet: kept as it is.
-        categoryId: previous?.categoryId,
+        categoryId: _categoryId,
         groups: List.of(_groups),
         imageUrl: _url,
       );
-      final invalid = widget.catalog.validateFood(food, checkCategory: false);
+      final invalid = widget.catalog.validateFood(food);
       if (invalid != null) {
         setState(() => _error = invalid);
         return;
@@ -287,8 +293,6 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                   onChanged: (value) => _price = value,
                   validator: vendorPriceError,
                 ),
-                // Categories are not connected to Supabase yet.
-                if (!_live) ...[
                 const SizedBox(height: 16),
                 DropdownButtonFormField<String>(
                   key: const ValueKey('food-category'),
@@ -306,10 +310,12 @@ class _VendorFoodEditorState extends State<VendorFoodEditor> {
                         child: Text(category.name),
                       ),
                   ],
-                  onChanged: (value) =>
-                      setState(() => _categoryId = value == '' ? null : value),
+                  onChanged: _saving
+                      ? null
+                      : (value) => setState(
+                          () => _categoryId = value == '' ? null : value,
+                        ),
                 ),
-                ],
                 const SizedBox(height: 16),
                 TextFormField(
                   initialValue: _description,

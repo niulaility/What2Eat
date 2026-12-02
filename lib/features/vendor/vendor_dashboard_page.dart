@@ -56,15 +56,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   bool _foodsLoading = false;
   String? _foodsError;
 
-  /// Categories are not loaded from Supabase yet: while food items come from
-  /// Supabase the category chips are shown but do not filter (All stays
-  /// selected), and adding or editing categories is turned off.
-  bool get _categoriesEnabled => _foodRepository == null;
-
-  /// Changes the category filter only when categories are enabled.
-  void _selectCategory(String? id) {
-    if (_categoriesEnabled) setState(() => _category = id);
-  }
+  void _selectCategory(String? id) => setState(() => _category = id);
 
   @override
   void initState() {
@@ -83,8 +75,14 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       _foodsError = null;
     });
     try {
+      // Categories first, so food items never show with a missing category.
+      final categories = await repository.loadCategories();
       final foods = await repository.loadFoods();
-      if (mounted) _catalog.replaceFoods(foods);
+      if (mounted) {
+        _catalog
+          ..replaceCategories(categories)
+          ..replaceFoods(foods);
+      }
     } on VendorFoodFailure catch (failure) {
       if (mounted) setState(() => _foodsError = failure.message);
     } finally {
@@ -216,6 +214,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                           key: editorKey,
                           catalog: _catalog,
                           showHeading: false,
+                          repository: _foodRepository,
                         ),
                       ),
                     ),
@@ -224,10 +223,11 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: () {
-                        if (editorKey.currentState?.saveChanges() ?? true) {
-                          Navigator.pop(context);
-                        }
+                      onPressed: () async {
+                        // Saves any renamed category that was not saved yet.
+                        final saved =
+                            await editorKey.currentState?.saveChanges() ?? true;
+                        if (saved && context.mounted) Navigator.pop(context);
                       },
                       child: const Text('Done'),
                     ),
@@ -963,9 +963,11 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                     padding: EdgeInsets.zero,
                     tapTargetSize: MaterialTapTargetSize.padded,
                   ),
-                  onPressed: _categoriesEnabled
-                      ? () => showVendorCategoryDialog(context, _catalog)
-                      : null,
+                  onPressed: () => showVendorCategoryDialog(
+                    context,
+                    _catalog,
+                    repository: _foodRepository,
+                  ),
                   icon: const Icon(Icons.add),
                 ),
                 IconButton.filledTonal(
@@ -980,7 +982,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                     tapTargetSize: MaterialTapTargetSize.padded,
                     shape: const CircleBorder(),
                   ),
-                  onPressed: _categoriesEnabled ? _editCategories : null,
+                  onPressed: _editCategories,
                   icon: const Icon(Icons.edit_outlined, size: 20),
                 ),
               ],
