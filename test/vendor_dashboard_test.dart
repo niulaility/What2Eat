@@ -54,6 +54,7 @@ class _TestScheduleRepository extends VendorMenuScheduleRepository {
   VendorMenu? saved;
   final attempts = <VendorMenu>[];
   final deleteAttempts = <String>[];
+  final publishAttempts = <String>[];
   bool failDelete = false;
 
   @override
@@ -68,6 +69,19 @@ class _TestScheduleRepository extends VendorMenuScheduleRepository {
       );
     }
     saved = menu;
+  }
+
+  @override
+  Future<VendorMenu> publishMenu(
+    String menuId, {
+    VendorMenu? draft,
+    bool create = false,
+  }) async {
+    publishAttempts.add(menuId);
+    final menu = draft ?? saved!;
+    final published = menu.copyWith(isPublished: true);
+    saved = published;
+    return published;
   }
 
   @override
@@ -102,6 +116,51 @@ void main() {
   late VendorCatalog catalog;
   setUp(() => catalog = VendorCatalog());
   tearDown(() => catalog.dispose());
+
+  testWidgets('Food selection publishes the schedule and selected foods', (
+    tester,
+  ) async {
+    final schedules = _TestScheduleRepository();
+    await openVendor(tester, catalog, schedules: schedules);
+    await tester.tap(find.text('Create menu'));
+    await tester.pumpAndSettle();
+    final next = find.text('Next');
+    await reveal(tester, next, 'menu-editor-scroll');
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    final food = find.byKey(const ValueKey('menu-food-food-1'));
+    await tester.tap(food);
+    await tester.pumpAndSettle();
+    final publish = find.byKey(const ValueKey('publish-menu'));
+    await reveal(tester, publish, 'menu-food-scroll');
+    await tester.tap(publish);
+    await tester.pumpAndSettle();
+
+    final saved = catalog.menus.single;
+    expect(saved.isPublished, true);
+    expect(saved.foodIds, ['food-1']);
+    expect(schedules.publishAttempts, [saved.id]);
+    expect(find.text('Menu published.'), findsOneWidget);
+  });
+
+  testWidgets('Draft card publishes the existing saved menu', (tester) async {
+    final draft = catalog.menus
+        .firstWhere((menu) => !menu.isPublished)
+        .copyWith(foodIds: ['food-1'], unavailableFoodIds: []);
+    final schedules = _TestScheduleRepository()..saved = draft;
+    await openVendor(tester, catalog, schedules: schedules);
+    await tester.tap(find.byKey(const ValueKey('vendor-tab-Menus')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey('publish-${draft.id}')));
+    await tester.pumpAndSettle();
+    expect(find.text('Publish menu?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Publish').last);
+    await tester.pumpAndSettle();
+
+    expect(schedules.publishAttempts, [draft.id]);
+    expect(catalog.menus.single.isPublished, true);
+    expect(catalog.menus.single.foodIds, ['food-1']);
+  });
 
   testWidgets(
     'Delete draft keeps the card on failure and removes it on success',

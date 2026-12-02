@@ -282,7 +282,11 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
                 child: const Text('Next'),
               ),
               VendorPreviewNote(
-                message: widget.scheduleRepository == null ? null : 'Save draft stores the schedule and food choices in Supabase.',
+                message: widget.scheduleRepository == null
+                    ? null
+                    : widget.menu?.isPublished == true
+                    ? 'Editing published menus is unavailable.'
+                    : 'Save draft stores the schedule and food choices in Supabase.',
               ),
             ],
           ),

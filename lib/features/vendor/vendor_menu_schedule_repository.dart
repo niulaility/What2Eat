@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'vendor_catalog.dart';
@@ -13,6 +14,10 @@ class VendorMenuScheduleRepository {
   VendorMenuScheduleRepository([this.client]);
   final SupabaseClient? client;
   static const _timeout = Duration(seconds: 20);
+  static const _menuColumns =
+      'id,menu_date,meal_session,order_opening_at,order_closing_at,'
+      'delivery_start_time,delivery_end_time,is_published,'
+      'menu_items(food_item_id,is_available)';
 
   static String newDraftId() {
     final random = Random.secure();
@@ -66,66 +71,161 @@ class VendorMenuScheduleRepository {
   Future<List<VendorMenu>> loadMenus() => _withVendor((db, vendorId) async {
     final rows = await db
         .from('menus')
-        .select(
-          'id,menu_date,meal_session,order_opening_at,order_closing_at,'
-          'delivery_start_time,delivery_end_time,is_published,menu_items(food_item_id,is_available)',
-        )
+        .select(_menuColumns)
         .eq('vendor_id', vendorId)
         .order('menu_date')
         .order('id')
         .timeout(_timeout);
-    return [
-      for (final row in rows)
-        VendorMenu(
-          id: row['id'] as String,
-          date: DateTime.parse(row['menu_date'] as String),
-          session: VendorMealSession.values.byName(
-            row['meal_session'] as String,
-          ),
-          openingAt: DateTime.parse(row['order_opening_at'] as String)
-              .toLocal(),
-          closingAt: DateTime.parse(row['order_closing_at'] as String)
-              .toLocal(),
-          deliveryStart: _minutes(row['delivery_start_time'] as String),
-          deliveryEnd: _minutes(row['delivery_end_time'] as String),
-          isPublished: row['is_published'] == true,
-          foodIds: [
-            for (final item in row['menu_items'] as List)
-              item['food_item_id'] as String,
-          ],
-          unavailableFoodIds: [
-            for (final item in row['menu_items'] as List)
-              if (item['is_available'] == false) item['food_item_id'] as String,
-          ],
-        ),
-    ];
+    return rows.map(_menuFromRow).toList();
   });
 
+  static VendorMenu _menuFromRow(Map<String, dynamic> row) => VendorMenu(
+    id: row['id'] as String,
+    date: DateTime.parse(row['menu_date'] as String),
+    session: VendorMealSession.values.byName(row['meal_session'] as String),
+    openingAt: DateTime.parse(row['order_opening_at'] as String).toLocal(),
+    closingAt: DateTime.parse(row['order_closing_at'] as String).toLocal(),
+    deliveryStart: _minutes(row['delivery_start_time'] as String),
+    deliveryEnd: _minutes(row['delivery_end_time'] as String),
+    isPublished: row['is_published'] == true,
+    foodIds: [
+      for (final item in row['menu_items'] as List)
+        item['food_item_id'] as String,
+    ],
+    unavailableFoodIds: [
+      for (final item in row['menu_items'] as List)
+        if (item['is_available'] == false) item['food_item_id'] as String,
+    ],
+  );
+
   Future<void> saveDraft(VendorMenu menu, {required bool create}) =>
-      _withVendor((db, vendorId) async {
-        final selected = menu.foodIds.toSet();
-        if (selected.isNotEmpty) {
-          final ownedFoods = await db
-              .from('food_items')
-              .select('id')
-              .eq('vendor_id', vendorId)
-              .inFilter('id', selected.toList())
-              .timeout(_timeout);
-          if (ownedFoods.length != selected.length) {
-            throw const VendorMenuScheduleFailure(
-              'Some selected foods are no longer in your catalog.',
-            );
-          }
-        }
-        await _saveSchedule(db, vendorId, menu, create: create);
-        try {
-          await _saveFoodAssignments(db, menu, selected);
-        } on Exception {
-          throw const VendorMenuScheduleFailure(
-            'The schedule was saved, but food assignments may be incomplete. Tap Save draft to try again.',
-          );
-        }
-      });
+      _withVendor(
+        (db, vendorId) => _saveDraft(db, vendorId, menu, create: create),
+      );
+
+  Future<VendorMenu> publishMenu(
+    String menuId, {
+    VendorMenu? draft,
+    bool create = false,
+  }) => _withVendor((db, vendorId) async {
+    final current = await _readMenu(db, vendorId, menuId);
+    if (current?.isPublished == true) {
+      if (draft != null && !_matchesDraft(current!, draft)) {
+        throw const VendorMenuScheduleFailure(
+          'This menu is already published. Reload menus to see the published version.',
+        );
+      }
+      return current!;
+    }
+    final requested = draft ?? current;
+    if (requested == null) {
+      throw const VendorMenuScheduleFailure(
+        'This draft is no longer available.',
+      );
+    }
+    if (requested.foodIds.isEmpty) {
+      throw const VendorMenuScheduleFailure('Select at least one food item.');
+    }
+    if (draft != null) {
+      await _saveDraft(db, vendorId, draft, create: create);
+    } else {
+      await _validateOwnedFoods(db, vendorId, requested.foodIds.toSet());
+    }
+
+    final saved = draft == null
+        ? requested
+        : await _readMenu(db, vendorId, menuId);
+    if (saved == null || !_matchesDraft(saved, requested)) {
+      throw const VendorMenuScheduleFailure(
+        'The draft changed while saving. Review its food selections and try again.',
+      );
+    }
+    if (saved.isPublished) return saved;
+
+    final published = await db
+        .from('menus')
+        .update({'is_published': true})
+        .eq('id', menuId)
+        .eq('vendor_id', vendorId)
+        .eq('is_published', false)
+        .match(_scheduleValues(saved))
+        .select(_menuColumns)
+        .maybeSingle()
+        .timeout(_timeout);
+    if (published != null) return _menuFromRow(published);
+    throw const VendorMenuScheduleFailure(
+      'This menu changed before publishing. Reload menus and try again.',
+    );
+  });
+
+  Future<VendorMenu?> _readMenu(
+    SupabaseClient db,
+    String vendorId,
+    String menuId,
+  ) async {
+    final row = await db
+        .from('menus')
+        .select(_menuColumns)
+        .eq('id', menuId)
+        .eq('vendor_id', vendorId)
+        .maybeSingle()
+        .timeout(_timeout);
+    return row == null ? null : _menuFromRow(row);
+  }
+
+  Future<void> _saveDraft(
+    SupabaseClient db,
+    String vendorId,
+    VendorMenu menu, {
+    required bool create,
+  }) async {
+    final selected = menu.foodIds.toSet();
+    await _validateOwnedFoods(db, vendorId, selected);
+    await _saveSchedule(db, vendorId, menu, create: create);
+    try {
+      await _saveFoodAssignments(db, menu, selected);
+    } on Exception {
+      throw const VendorMenuScheduleFailure(
+        'The schedule was saved, but food assignments may be incomplete. Try again.',
+      );
+    }
+  }
+
+  Future<void> _validateOwnedFoods(
+    SupabaseClient db,
+    String vendorId,
+    Set<String> selected,
+  ) async {
+    if (selected.isEmpty) return;
+    final ownedFoods = await db
+        .from('food_items')
+        .select('id')
+        .eq('vendor_id', vendorId)
+        .inFilter('id', selected.toList())
+        .timeout(_timeout);
+    if (ownedFoods.length != selected.length) {
+      throw const VendorMenuScheduleFailure(
+        'Some selected foods are no longer in your catalog.',
+      );
+    }
+  }
+
+  static bool _matchesDraft(VendorMenu saved, VendorMenu requested) =>
+      mapEquals(_scheduleValues(saved), _scheduleValues(requested)) &&
+      setEquals(saved.foodIds.toSet(), requested.foodIds.toSet()) &&
+      setEquals(
+        saved.unavailableFoodIds.toSet(),
+        requested.unavailableFoodIds.toSet(),
+      );
+
+  static Map<String, String> _scheduleValues(VendorMenu menu) => {
+    'menu_date': menu.date.toIso8601String().split('T').first,
+    'meal_session': menu.session.name,
+    'order_opening_at': menu.openingAt.toUtc().toIso8601String(),
+    'order_closing_at': menu.closingAt.toUtc().toIso8601String(),
+    'delivery_start_time': _time(menu.deliveryStart),
+    'delivery_end_time': _time(menu.deliveryEnd),
+  };
 
   Future<void> _saveSchedule(
     SupabaseClient db,
@@ -133,14 +233,7 @@ class VendorMenuScheduleRepository {
     VendorMenu menu, {
     required bool create,
   }) async {
-    final schedule = {
-      'menu_date': menu.date.toIso8601String().split('T').first,
-      'meal_session': menu.session.name,
-      'order_opening_at': menu.openingAt.toUtc().toIso8601String(),
-      'order_closing_at': menu.closingAt.toUtc().toIso8601String(),
-      'delivery_start_time': _time(menu.deliveryStart),
-      'delivery_end_time': _time(menu.deliveryEnd),
-    };
+    final schedule = _scheduleValues(menu);
     if (create) {
       final inserted = await db
           .from('menus')
