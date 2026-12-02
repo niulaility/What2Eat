@@ -160,14 +160,19 @@ class VendorFoodImage extends StatelessWidget {
 }
 
 class VendorPreviewNote extends StatelessWidget {
-  const VendorPreviewNote({super.key});
+  const VendorPreviewNote({super.key, this.message});
+  final String? message;
   @override
-  Widget build(BuildContext context) => const Padding(
-    padding: EdgeInsets.symmetric(vertical: 20),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 20),
     child: Text(
-      'Local preview · Changes are not saved to Supabase.',
+      message ?? 'Local preview · Changes are not saved to Supabase.',
       textAlign: TextAlign.center,
-      style: TextStyle(fontSize: 12, height: 1.4, color: VendorColors.muted),
+      style: const TextStyle(
+        fontSize: 12,
+        height: 1.4,
+        color: VendorColors.muted,
+      ),
     ),
   );
 }

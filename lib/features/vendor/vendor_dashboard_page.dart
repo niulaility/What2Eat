@@ -14,6 +14,7 @@ import 'vendor_categories_page.dart';
 import 'vendor_food_editor.dart';
 import 'vendor_food_repository.dart';
 import 'vendor_menu_editor.dart';
+import 'vendor_menu_schedule_repository.dart';
 import 'vendor_ui.dart';
 
 class VendorDashboardPage extends StatefulWidget {
@@ -24,6 +25,7 @@ class VendorDashboardPage extends StatefulWidget {
     this.profileRepository,
     this.messagingRepository,
     this.foodRepository,
+    this.scheduleRepository,
   });
   final String name;
 
@@ -37,6 +39,7 @@ class VendorDashboardPage extends StatefulWidget {
   /// is not injected; with an injected catalog and no repository, the
   /// catalog's own items are shown.
   final VendorFoodRepository? foodRepository;
+  final VendorMenuScheduleRepository? scheduleRepository;
   @override
   State<VendorDashboardPage> createState() => _VendorDashboardPageState();
 }
@@ -55,6 +58,12 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       (widget.catalog == null ? SupabaseVendorFoodRepository() : null);
   bool _foodsLoading = false;
   String? _foodsError;
+  late final VendorMenuScheduleRepository? _scheduleRepository =
+      widget.scheduleRepository ??
+      (widget.catalog == null ? VendorMenuScheduleRepository() : null);
+  bool _menusLoading = false;
+  String? _menusError;
+  final _deletingDrafts = <String>{};
 
   void _selectCategory(String? id) => setState(() => _category = id);
 
@@ -62,9 +71,31 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (_scheduleRepository != null) _catalog.replaceMenus([]);
     _catalog.removeExpiredClosedMenus(DateTime.now());
     _scheduleMidnightRefresh();
     _loadFoods();
+    _loadMenus();
+  }
+
+  Future<void> _loadMenus() async {
+    final repository = _scheduleRepository;
+    if (!mounted || repository == null || _menusLoading) return;
+    setState(() {
+      _menusLoading = true;
+      _menusError = null;
+    });
+    try {
+      final menus = await repository.loadMenus();
+      if (mounted) {
+        _catalog.replaceMenus(menus);
+        _catalog.removeExpiredClosedMenus(DateTime.now());
+      }
+    } on VendorMenuScheduleFailure catch (failure) {
+      if (mounted) setState(() => _menusError = failure.message);
+    } finally {
+      if (mounted) setState(() => _menusLoading = false);
+    }
   }
 
   Future<void> _loadFoods() async {
@@ -81,7 +112,10 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       if (mounted) {
         _catalog
           ..replaceCategories(categories)
-          ..replaceFoods(foods);
+          ..replaceFoods(
+            foods,
+            updatePreviewMenus: _scheduleRepository == null,
+          );
       }
     } on VendorFoodFailure catch (failure) {
       if (mounted) setState(() => _foodsError = failure.message);
@@ -155,15 +189,22 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     );
   }
 
-  Future<void> _editMenu([VendorMenu? menu]) =>
-      Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (context) => Theme(
-            data: vendorThemeData(context),
-            child: VendorMenuEditor(catalog: _catalog, menu: menu),
+  Future<void> _editMenu([VendorMenu? menu]) async {
+    if (_menusLoading || _menusError != null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => Theme(
+          data: vendorThemeData(context),
+          child: VendorMenuEditor(
+            catalog: _catalog,
+            menu: menu,
+            scheduleRepository: _scheduleRepository,
           ),
         ),
-      );
+      ),
+    );
+  }
+
   Future<void> _editFood([VendorFood? food]) => Navigator.of(context)
       .push<void>(
         MaterialPageRoute(
@@ -272,14 +313,35 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   }
 
   Future<void> _deleteMenu(VendorMenu menu) async {
+    final repository = menu.isPublished ? null : _scheduleRepository;
+    if (_deletingDrafts.contains(menu.id)) return;
+    final session = menu.session.label.toLowerCase();
     final confirmed = await vendorConfirm(
       context,
       title: 'Delete menu?',
       action: 'Delete',
-      message:
-          'Delete this ${menu.session.label.toLowerCase()} menu from the local preview? Your food catalog will be kept.',
+      message: repository == null
+          ? 'Delete this $session menu from the local preview? Your food catalog will be kept.'
+          : 'Permanently delete this $session draft? Your food catalog will be kept.',
     );
     if (!mounted || !confirmed) return;
+    if (repository != null) {
+      if (!_deletingDrafts.add(menu.id)) return;
+      setState(() {});
+      try {
+        await repository.deleteDraft(menu.id);
+      } on VendorMenuScheduleFailure catch (failure) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(failure.message)));
+        }
+        return;
+      } finally {
+        _deletingDrafts.remove(menu.id);
+        if (mounted) setState(() {});
+      }
+      if (!mounted) return;
+    }
     _catalog.removeMenu(menu.id);
   }
 
@@ -308,7 +370,11 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     final messenger = ScaffoldMessenger.of(context);
     try {
       await repository.deleteFood(food.id);
-      _catalog.removeFood(food.id);
+      if (!mounted) return;
+      _catalog.removeFood(
+        food.id,
+        updatePreviewMenus: _scheduleRepository == null,
+      );
       messenger.showSnackBar(
         SnackBar(content: Text('“${food.name}” was deleted.')),
       );
@@ -416,9 +482,21 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                         2 => _foodsPage(),
                         _ => _home(),
                       },
-                      // Food items are saved to Supabase; the rest is local.
+                      if (_tab != 2 && _menusLoading)
+                        const LinearProgressIndicator(),
+                      if (_tab != 2 && _menusError != null) ...[
+                        Text(_menusError!, style: vendorText(15)),
+                        TextButton(
+                          onPressed: _loadMenus,
+                          child: const Text('Retry menus'),
+                        ),
+                      ],
                       if (!(_tab == 2 && _foodRepository != null))
-                        const VendorPreviewNote(),
+                        VendorPreviewNote(
+                          message: _scheduleRepository != null && _tab != 2
+                              ? 'Menu drafts are saved to Supabase.'
+                              : null,
+                        ),
                     ],
                   ),
                 ),
@@ -567,7 +645,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
         ),
         const SizedBox(height: 20),
         FilledButton.icon(
-          onPressed: _editMenu,
+          onPressed: _menusLoading || _menusError != null ? null : _editMenu,
           style: FilledButton.styleFrom(
             backgroundColor: VendorColors.green,
             foregroundColor: VendorColors.cream,
@@ -636,7 +714,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
         Tooltip(
           message: 'Create menu',
           child: FilledButton.icon(
-            onPressed: _editMenu,
+            onPressed: _menusLoading || _menusError != null ? null : _editMenu,
             style: FilledButton.styleFrom(
               backgroundColor: VendorColors.green,
               foregroundColor: VendorColors.cream,
@@ -880,7 +958,9 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                 background: VendorColors.dangerSurface,
                 foreground: VendorColors.danger,
               ),
-              onPressed: () => _deleteMenu(menu),
+              onPressed: _deletingDrafts.contains(menu.id)
+                  ? null
+                  : () => _deleteMenu(menu),
               child: const Text('Delete'),
             ),
           ],
