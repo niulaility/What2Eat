@@ -2,6 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../orders/cart_page.dart';
+import '../orders/cart_store.dart';
+import '../orders/models/cart_models.dart';
+import '../orders/order_navigation.dart';
 import 'data/customer_menu_repository.dart';
 import 'models/customer_discovery_models.dart';
 import 'theme/what2eat_theme.dart';
@@ -15,6 +19,10 @@ class VendorSessionMenuPage extends StatefulWidget {
     required this.menu,
     this.repository,
   });
+
+  /// Route name, so checkout can return here after payment.
+  static const routeName = orderMenuRouteName;
+
   final VendorProfile vendor;
   final MenuSessionWindow menu;
   final CustomerMenuRepository? repository;
@@ -26,6 +34,7 @@ class VendorSessionMenuPage extends StatefulWidget {
 class _VendorSessionMenuPageState extends State<VendorSessionMenuPage>
     with WidgetsBindingObserver {
   late final _repository = widget.repository ?? CustomerMenuRepository();
+  final _carts = CartStore.instance;
   CustomerMenu? _menu;
   String? _category, _error;
   bool _loading = true;
@@ -109,7 +118,7 @@ class _VendorSessionMenuPageState extends State<VendorSessionMenuPage>
       return;
     }
     _foodOpen = true;
-    await showModalBottomSheet<void>(
+    final selection = await showModalBottomSheet<FoodCartSelection>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -122,6 +131,38 @@ class _VendorSessionMenuPageState extends State<VendorSessionMenuPage>
       ),
     );
     _foodOpen = false;
+    final menu = _menu;
+    if (selection == null || menu == null || !mounted) return;
+    if (!menu.window.isOpenAt(DateTime.now())) {
+      _expire();
+      return;
+    }
+    _carts.add(
+      vendor: widget.vendor,
+      window: menu.window,
+      deliveryTimeRange: menu.deliveryTimeRange,
+      item: selection.item,
+      options: selection.options,
+      quantity: selection.quantity,
+    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            '${selection.quantity} × ${selection.item.name} added to cart',
+          ),
+          action: SnackBarAction(label: 'View cart', onPressed: _openCart),
+        ),
+      );
+  }
+
+  Future<void> _openCart() async {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => CartPage(menuId: widget.menu.menuId)),
+    );
   }
 
   @override
@@ -150,7 +191,35 @@ class _VendorSessionMenuPageState extends State<VendorSessionMenuPage>
             onPressed: _loading ? null : _load,
             icon: const Icon(Icons.refresh),
           ),
+          ListenableBuilder(
+            listenable: _carts,
+            builder: (context, _) {
+              final count = _carts.cartFor(widget.menu.menuId)?.itemCount ?? 0;
+              return IconButton(
+                key: const ValueKey('menu-cart-button'),
+                tooltip: 'View cart',
+                onPressed: _openCart,
+                icon: Badge(
+                  isLabelVisible: count > 0,
+                  label: Text('$count'),
+                  backgroundColor: What2EatTheme.goldenYellow,
+                  textColor: What2EatTheme.darkGreenText,
+                  child: const Icon(Icons.shopping_bag_outlined),
+                ),
+              );
+            },
+          ),
         ],
+      ),
+      bottomNavigationBar: ListenableBuilder(
+        listenable: _carts,
+        builder: (context, _) {
+          final cart = _carts.cartFor(widget.menu.menuId);
+          if (cart == null || cart.isEmpty || _menu == null) {
+            return const SizedBox.shrink();
+          }
+          return _CartBar(cart: cart, onTap: _openCart);
+        },
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -254,6 +323,72 @@ class _VendorSessionMenuPageState extends State<VendorSessionMenuPage>
       labelStyle: const TextStyle(color: What2EatTheme.darkGreenText),
       side: const BorderSide(color: What2EatTheme.border),
       shape: const StadiumBorder(),
+    ),
+  );
+}
+
+class _CartBar extends StatelessWidget {
+  const _CartBar({required this.cart, required this.onTap});
+  final MenuCart cart;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: Material(
+        color: What2EatTheme.forestGreen,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('menu-cart-bar'),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: What2EatTheme.goldenYellow,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    '${cart.itemCount}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: What2EatTheme.darkGreenText,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'View cart',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                Text(
+                  formatRm(cart.totalCents),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     ),
   );
 }
