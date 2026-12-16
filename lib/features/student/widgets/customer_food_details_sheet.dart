@@ -1,8 +1,22 @@
 import 'package:flutter/material.dart';
 
+import '../../orders/models/cart_models.dart';
+import '../../orders/widgets/quantity_stepper.dart';
 import '../data/customer_menu_repository.dart';
 import '../models/customer_discovery_models.dart';
 import '../theme/what2eat_theme.dart';
+
+/// Returned when the customer taps "Add to cart".
+class FoodCartSelection {
+  const FoodCartSelection({
+    required this.item,
+    required this.options,
+    required this.quantity,
+  });
+  final MenuItem item;
+  final List<CartLineOption> options;
+  final int quantity;
+}
 
 class CustomerFoodDetailsSheet extends StatefulWidget {
   const CustomerFoodDetailsSheet({
@@ -24,7 +38,10 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
   MenuItem? _food;
   String? _error;
   bool _loading = true;
+  int _quantity = 1;
   final _choices = <String, Set<String>>{};
+
+  static const _maxQuantity = 99;
 
   @override
   void initState() {
@@ -47,6 +64,7 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
       setState(() {
         _food = food;
         _choices.clear();
+        _quantity = 1;
         _loading = false;
       });
     } catch (error) {
@@ -81,6 +99,27 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
   bool get _complete => _food!.customizationGroups.every(
     (group) => (_choices[group.id]?.length ?? 0) >= _minimum(group),
   );
+
+  bool get _canAdd => _food!.isAvailable && _complete;
+
+  void _addToCart() {
+    final food = _food!;
+    final options = [
+      for (final group in food.customizationGroups)
+        for (final option in group.options)
+          if (_choices[group.id]?.contains(option.id) == true)
+            CartLineOption(
+              groupId: group.id,
+              groupTitle: group.title,
+              optionId: option.id,
+              optionName: option.name,
+              priceDelta: option.priceDelta,
+            ),
+    ];
+    Navigator.of(context).pop(
+      FoodCartSelection(item: food, options: options, quantity: _quantity),
+    );
+  }
 
   void _choose(CustomizationGroup group, CustomizationOption option) {
     if (_food?.isAvailable != true || !option.isAvailable) return;
@@ -159,47 +198,79 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
                 color: Colors.white,
                 border: Border(top: BorderSide(color: What2EatTheme.border)),
               ),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 16,
-                runSpacing: 4,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Row(
                     children: [
-                      const Text(
-                        'Price preview',
-                        style: TextStyle(color: What2EatTheme.mutedText),
-                      ),
-                      Text(
-                        _food!.isAvailable
-                            ? (_complete
-                                  ? 'Choices complete'
-                                  : 'Choose required options')
-                            : 'Sold out',
-                        style: const TextStyle(
-                          color: What2EatTheme.darkGreenText,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${formatRm(_priceCents)} each',
+                              style: const TextStyle(
+                                color: What2EatTheme.mutedText,
+                              ),
+                            ),
+                            Text(
+                              _food!.isAvailable
+                                  ? (_complete
+                                        ? 'Choices complete'
+                                        : 'Choose required options')
+                                  : 'Sold out',
+                              style: const TextStyle(
+                                color: What2EatTheme.darkGreenText,
+                              ),
+                            ),
+                          ],
                         ),
+                      ),
+                      QuantityStepper(
+                        key: const ValueKey('food-quantity'),
+                        quantity: _quantity,
+                        onDecrease: _food!.isAvailable && _quantity > 1
+                            ? () => setState(() => _quantity--)
+                            : null,
+                        onIncrease:
+                            _food!.isAvailable && _quantity < _maxQuantity
+                            ? () => setState(() => _quantity++)
+                            : null,
                       ),
                     ],
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: What2EatTheme.goldenYellow,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Text(
-                      'RM ${(_priceCents / 100).toStringAsFixed(2)}',
-                      key: const ValueKey('food-price-preview'),
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        color: What2EatTheme.darkGreenText,
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      key: const ValueKey('food-add-to-cart'),
+                      onPressed: _canAdd ? _addToCart : null,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: What2EatTheme.forestGreen,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: What2EatTheme.softSurface,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.add_shopping_cart_rounded, size: 20),
+                          const SizedBox(width: 8),
+                          const Flexible(
+                            child: Text(
+                              'Add to cart · ',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Text(
+                            formatRm(_priceCents * _quantity),
+                            key: const ValueKey('food-price-preview'),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ],
                       ),
                     ),
                   ),

@@ -1,0 +1,424 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../student/theme/what2eat_theme.dart';
+import 'models/cart_models.dart';
+import 'order_confirmation_page.dart';
+import 'order_navigation.dart';
+import 'widgets/order_widgets.dart';
+
+/// Select a payment method and pay for a 'pending_payment' order.
+/// Interface only: the payment is simulated and always succeeds.
+class PaymentPage extends StatefulWidget {
+  const PaymentPage({super.key, required this.order});
+  final PlacedOrder order;
+
+  @override
+  State<PaymentPage> createState() => _PaymentPageState();
+}
+
+class _PaymentPageState extends State<PaymentPage> {
+  PaymentMethodOption? _method;
+  bool _paying = false;
+  String? _error;
+  late Duration _remaining;
+  Timer? _ticker;
+
+  bool get _expired => _remaining <= Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _remaining = _timeLeft();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  /// Time left to pay; zero once the payment window or the menu has closed.
+  Duration _timeLeft() {
+    final now = DateTime.now();
+    final remaining = widget.order.paymentExpiresAt.difference(now);
+    final closed = !widget.order.window.isOpenAt(now);
+    return closed || remaining.isNegative ? Duration.zero : remaining;
+  }
+
+  void _tick() {
+    if (!mounted || _paying) return;
+    setState(() => _remaining = _timeLeft());
+    if (_expired) _ticker?.cancel();
+  }
+
+  /// Interface only: stands in for start_payment() + the payment gateway.
+  Future<bool> _simulateGateway(PaymentMethodOption method) async {
+    await Future<void>.delayed(const Duration(seconds: 2));
+    return true;
+  }
+
+  Future<void> _pay() async {
+    final method = _method;
+    if (method == null) {
+      setState(() => _error = 'Choose a payment method to continue.');
+      return;
+    }
+    if (_expired) return;
+    setState(() {
+      _paying = true;
+      _error = null;
+    });
+
+    final succeeded = await _simulateGateway(method);
+    if (!mounted) return;
+
+    if (!succeeded) {
+      setState(() {
+        _paying = false;
+        _error = 'Payment was not successful. Please try again or choose '
+            'another payment method.';
+      });
+      return;
+    }
+
+    _ticker?.cancel();
+    await Navigator.of(context).pushAndRemoveUntil<void>(
+      MaterialPageRoute(
+        builder: (_) => OrderConfirmationPage(
+          confirmed: ConfirmedOrder(
+            order: widget.order,
+            paymentMethod: method,
+            paidAt: DateTime.now(),
+          ),
+        ),
+      ),
+      isOrderMenuRoute,
+    );
+  }
+
+  Future<void> _confirmLeave() async {
+    if (_paying) return;
+    if (_expired) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Leave payment?'),
+        content: Text(
+          'Order ${widget.order.orderNumber} has not been paid. It will '
+          'expire if it is not paid within ${_countdown(_remaining)}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Leave'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            style: FilledButton.styleFrom(
+              backgroundColor: What2EatTheme.forestGreen,
+            ),
+            child: const Text('Continue paying'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final order = widget.order;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: Scaffold(
+        backgroundColor: What2EatTheme.creamBackground,
+        appBar: AppBar(
+          backgroundColor: What2EatTheme.creamBackground,
+          foregroundColor: What2EatTheme.darkGreenText,
+          title: const Text('Payment'),
+        ),
+        body: ListView(
+          key: const ValueKey('payment-content'),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          children: [
+            _AmountCard(
+              order: order,
+              remaining: _remaining,
+              expired: _expired,
+            ),
+            if (_expired)
+              const _ExpiredNotice()
+            else ...[
+              OrderSectionCard(
+                title: 'Payment method',
+                // Two square boxes per row; a lone last box is centred.
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    const gap = 10.0;
+                    final size = (constraints.maxWidth - gap) / 2;
+                    return Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: gap,
+                      runSpacing: gap,
+                      children: [
+                        for (final method in PaymentMethodOption.values)
+                          SizedBox.square(
+                            dimension: size,
+                            child: _PaymentMethodTile(
+                              method: method,
+                              selected: _method == method,
+                              onTap: _paying
+                                  ? null
+                                  : () => setState(() {
+                                      _method = method;
+                                      _error = null;
+                                    }),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              if (_error != null)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFBE9E7),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.error_outline, color: Color(0xFFB3261E)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _error!,
+                          style: const TextStyle(color: Color(0xFF8C1D18)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            OrderSectionCard(
+              title: 'Order ${order.orderNumber}',
+              child: OrderLinesSummary(
+                lines: order.lines,
+                totalCents: order.totalCents,
+                totalLabel: 'Amount to pay',
+              ),
+            ),
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.lock_outline, size: 16, color: What2EatTheme.subtleText),
+                SizedBox(width: 6),
+                Text(
+                  'Payments are processed securely',
+                  style: TextStyle(fontSize: 13, color: What2EatTheme.subtleText),
+                ),
+              ],
+            ),
+          ],
+        ),
+        bottomNavigationBar: _expired
+            ? OrderBottomAction(
+                label: 'Back to menu',
+                onPressed: () => Navigator.of(context).pop(),
+              )
+            : OrderBottomAction(
+                label: _method == null ? 'Choose a payment method' : 'Pay now',
+                trailing: _method == null ? null : formatRm(order.totalCents),
+                busy: _paying,
+                onPressed: _pay,
+              ),
+      ),
+    );
+  }
+}
+
+String _countdown(Duration value) {
+  final minutes = value.inMinutes.remainder(60).toString().padLeft(2, '0');
+  final seconds = value.inSeconds.remainder(60).toString().padLeft(2, '0');
+  return '$minutes:$seconds';
+}
+
+class _AmountCard extends StatelessWidget {
+  const _AmountCard({
+    required this.order,
+    required this.remaining,
+    required this.expired,
+  });
+
+  final PlacedOrder order;
+  final Duration remaining;
+  final bool expired;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(bottom: 14),
+    padding: const EdgeInsets.all(20),
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(
+        colors: [What2EatTheme.forestGreen, What2EatTheme.sageGreen],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
+      borderRadius: BorderRadius.circular(18),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${order.vendorName} · ${order.window.session.name}',
+          style: const TextStyle(color: Colors.white70),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          formatRm(order.totalCents),
+          key: const ValueKey('payment-amount'),
+          style: const TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.w800,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: expired ? Colors.white24 : What2EatTheme.goldenYellow,
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                expired ? Icons.timer_off_outlined : Icons.timer_outlined,
+                size: 16,
+                color: expired ? Colors.white : What2EatTheme.darkGreenText,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                expired
+                    ? 'Payment time expired'
+                    : 'Pay within ${_countdown(remaining)}',
+                key: const ValueKey('payment-countdown'),
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: expired ? Colors.white : What2EatTheme.darkGreenText,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _PaymentMethodTile extends StatelessWidget {
+  const _PaymentMethodTile({
+    required this.method,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final PaymentMethodOption method;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    inMutuallyExclusiveGroup: true,
+    checked: selected,
+    button: true,
+    child: SizedBox.expand(
+      child: Material(
+        color: selected
+            ? What2EatTheme.softSurfaceAlt
+            : What2EatTheme.creamBackground,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: selected ? What2EatTheme.forestGreen : What2EatTheme.border,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: ValueKey('payment-method-${method.name}'),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: selected ? What2EatTheme.goldenYellow : Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    method.icon,
+                    size: 30,
+                    color: What2EatTheme.forestGreen,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  method.label,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    height: 1.2,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: What2EatTheme.darkGreenText,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _ExpiredNotice extends StatelessWidget {
+  const _ExpiredNotice();
+
+  @override
+  Widget build(BuildContext context) => const OrderSectionCard(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.hourglass_disabled_outlined, color: What2EatTheme.mutedText),
+        SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            'This order was not paid in time, so it has expired and was not '
+            'sent to the vendor. You have not been charged. Please go back '
+            'to the menu to order again.',
+            style: TextStyle(height: 1.4, color: What2EatTheme.mutedText),
+          ),
+        ),
+      ],
+    ),
+  );
+}

@@ -1,0 +1,132 @@
+import 'package:flutter/material.dart';
+
+import '../../student/models/customer_discovery_models.dart';
+
+/// One customization choice saved with a cart line.
+class CartLineOption {
+  const CartLineOption({
+    required this.groupId,
+    required this.groupTitle,
+    required this.optionId,
+    required this.optionName,
+    required this.priceDelta,
+  });
+
+  final String groupId, groupTitle, optionId, optionName;
+  final double priceDelta;
+}
+
+/// A food with one set of customizations. The same food with different
+/// customizations is a separate line.
+class CartLine {
+  CartLine({
+    required this.id,
+    required this.item,
+    required this.options,
+    required this.quantity,
+  });
+
+  final String id;
+  final MenuItem item;
+  final List<CartLineOption> options;
+  int quantity;
+
+  int get unitPriceCents =>
+      (item.price * 100).round() +
+      options.fold(0, (sum, o) => sum + (o.priceDelta * 100).round());
+  int get lineTotalCents => unitPriceCents * quantity;
+
+  /// Lines with the same food and options are merged.
+  String get signature {
+    final ids = options.map((o) => o.optionId).toList()..sort();
+    return '${item.id}|${ids.join(',')}';
+  }
+}
+
+/// A customer's cart for exactly one menu (one vendor, date and meal session).
+class MenuCart {
+  MenuCart({
+    required this.vendor,
+    required this.window,
+    required this.deliveryTimeRange,
+  });
+
+  final VendorProfile vendor;
+  final MenuSessionWindow window;
+  final String deliveryTimeRange;
+  final List<CartLine> lines = [];
+
+  String get menuId => window.menuId;
+  int get itemCount => lines.fold(0, (sum, l) => sum + l.quantity);
+  int get totalCents => lines.fold(0, (sum, l) => sum + l.lineTotalCents);
+  bool get isEmpty => lines.isEmpty;
+}
+
+enum PaymentMethodOption {
+  onlineBanking('Online banking', Icons.account_balance_outlined),
+  card('Card', Icons.credit_card_outlined),
+  ewallet('E-wallet', Icons.account_balance_wallet_outlined);
+
+  const PaymentMethodOption(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+/// Checkout details entered by the customer.
+class CheckoutDetails {
+  const CheckoutDetails({required this.blockNumber, this.deliveryNote});
+
+  final String blockNumber;
+  final String? deliveryNote;
+}
+
+/// A placed order waiting for payment ('pending_payment').
+/// Interface-only for now: created locally, not stored.
+class PlacedOrder {
+  const PlacedOrder({
+    required this.orderNumber,
+    required this.vendorName,
+    required this.window,
+    required this.deliveryTimeRange,
+    required this.lines,
+    required this.totalCents,
+    required this.details,
+    required this.placedAt,
+    required this.paymentExpiresAt,
+  });
+
+  final String orderNumber, vendorName, deliveryTimeRange;
+  final MenuSessionWindow window;
+  final List<CartLine> lines;
+  final int totalCents;
+  final CheckoutDetails details;
+  final DateTime placedAt, paymentExpiresAt;
+
+  int get itemCount => lines.fold(0, (sum, l) => sum + l.quantity);
+}
+
+/// A successfully paid order ('confirmed').
+class ConfirmedOrder {
+  const ConfirmedOrder({
+    required this.order,
+    required this.paymentMethod,
+    required this.paidAt,
+  });
+
+  final PlacedOrder order;
+  final PaymentMethodOption paymentMethod;
+  final DateTime paidAt;
+}
+
+String formatRm(int cents) => 'RM ${(cents / 100).toStringAsFixed(2)}';
+
+String formatClock(DateTime value) =>
+    '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
+
+String formatMenuDate(DateTime value) {
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return '${value.day} ${months[value.month - 1]} ${value.year}';
+}

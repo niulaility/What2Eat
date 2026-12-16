@@ -104,6 +104,7 @@ class _VendorProfilePageState extends State<VendorProfilePage>
     }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
+        settings: const RouteSettings(name: VendorSessionMenuPage.routeName),
         builder: (_) => VendorSessionMenuPage(
           vendor: vendor,
           menu: menu,
