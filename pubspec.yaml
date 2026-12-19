@@ -9,7 +9,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  file_picker: ^13.6.3
   image_picker: ^1.2.4
+  pdf: ^3.13.1
+  printing: ^5.15.1
   supabase_flutter: ^2.8.0
 
 dev_dependencies:
