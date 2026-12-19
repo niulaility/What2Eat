@@ -1,0 +1,317 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:what2eat_starter/features/vendor/vendor_catalog.dart';
+import 'package:what2eat_starter/features/vendor/vendor_dashboard_page.dart';
+import 'package:what2eat_starter/features/vendor/vendor_order_preview.dart';
+import 'package:what2eat_starter/features/vendor/vendor_order_slips.dart';
+import 'package:what2eat_starter/features/vendor/vendor_orders_page.dart';
+import 'package:what2eat_starter/features/vendor/vendor_orders_repository.dart';
+
+import 'messaging_repository_test.dart' show jsonResponse, testClient;
+
+final _menu = (id: 'menu-a', session: 'lunch', date: DateTime(2026, 12, 18));
+
+Map<String, dynamic> _row(
+  String id,
+  int quantity, {
+  bool cancelled = false,
+}) => {
+  'id': id,
+  'order_number': 'W2E-$id',
+  'menu': {'id': _menu.id, 'meal_session': 'lunch', 'menu_date': '2026-12-18'},
+  'status': cancelled ? 'cancelled' : 'confirmed',
+  'created_at': '2026-12-18T06:00:00Z',
+  'confirmed_at': '2026-12-18T06:00:00Z',
+  'cancelled_at': cancelled ? '2026-12-18T06:10:00Z' : null,
+  'cancellation_reason': cancelled ? 'Customer cancelled' : null,
+  'block_number': 'B1',
+  'delivery_note': 'Meet at the entrance',
+  'total_amount': quantity * 10,
+  'order_items': [
+    {
+      'food_item_id': 'food-a',
+      'food_name': 'Rice bowl',
+      'quantity': quantity,
+      'line_total': quantity * 10,
+      'order_item_options': [
+        {'group_name': 'Sauce', 'option_name': 'Chilli'},
+      ],
+    },
+  ],
+};
+
+class _VendorOrdersFixture extends VendorOrdersRepository {
+  final requests = <({String? menuId, bool cancelled, int? limit})>[];
+
+  @override
+  Future<List<VendorReceivedOrder>> orders({
+    String? menuId,
+    bool cancelled = false,
+    int? limit,
+  }) async {
+    requests.add((menuId: menuId, cancelled: cancelled, limit: limit));
+    return cancelled
+        ? [VendorReceivedOrder.fromRow(_row('003', 10, cancelled: true))]
+        : [
+            VendorReceivedOrder.fromRow(_row('001', 2)),
+            VendorReceivedOrder.fromRow(_row('002', 3)),
+          ];
+  }
+
+  @override
+  Future<VendorReceivedOrder> order(String id) async =>
+      VendorReceivedOrder.fromRow(_row(id, 10, cancelled: id == '003'));
+
+  @override
+  Future<bool> hasUnreadNotifications() async => true;
+
+  @override
+  Future<VendorBankDetails?> bankDetails() async => null;
+
+  @override
+  void Function() watchNotifications(void Function(String?) onChange) => () {};
+}
+
+void main() {
+  testWidgets('preview shows preparation and slip buttons without actions', (
+    tester,
+  ) async {
+    final preview = VendorOrderPreview(now: _menu.date);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VendorOrdersPage(repository: preview)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('vendor-menu-orders-preview-lunch')),
+    );
+    await tester.pumpAndSettle();
+
+    for (final label in ['Preparation summary', 'Order slips']) {
+      final button = tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, label),
+      );
+      expect(button.onPressed, isNull);
+    }
+    expect(find.text('W2E-1042'), findsOneWidget);
+  });
+
+  test(
+    'vendor preview works without Supabase and keeps demo changes in memory',
+    () async {
+      final sample = VendorOrderPreview(now: _menu.date);
+      final menu = (await sample.orders()).first.menu;
+      final confirmed = await sample.orders(menuId: menu.id);
+      expect(confirmed, hasLength(2));
+      expect(
+        (await sample.orders(
+          menuId: menu.id,
+          cancelled: true,
+        )).single.cancelled,
+        true,
+      );
+      expect(confirmed.every((order) => order.menu.id == menu.id), true);
+      final notices = await sample.notifications();
+      expect(
+        notices.map((notice) => notice.type),
+        unorderedEquals([
+          'new_order',
+          'order_cancelled',
+          'payout_processing',
+          'payout_completed',
+        ]),
+      );
+      for (final notice in notices) {
+        await sample.markRead(notice.id);
+      }
+      expect(await sample.hasUnreadNotifications(), false);
+      const bank = (
+        bank: 'Example Bank',
+        holder: 'Demo Vendor',
+        number: '000111222',
+      );
+      await sample.saveBankDetails(bank);
+      expect(await sample.bankDetails(), bank);
+      expect(await VendorOrderPreview().bankDetails(), isNot(bank));
+    },
+  );
+
+  test(
+    'kitchen report adds quantities per add-on and only prints confirmed slips',
+    () async {
+      final orders = [
+        VendorReceivedOrder.fromRow(_row('001', 2)),
+        VendorReceivedOrder.fromRow(_row('002', 3)),
+        VendorReceivedOrder.fromRow(_row('003', 10, cancelled: true)),
+      ];
+      final totals = vendorPreparationTotals(orders);
+      final bowl = totals[(id: 'food-a', name: 'Rice bowl')]!;
+      expect(bowl.quantity, 5);
+      expect(bowl.options, {(group: 'Sauce', name: 'Chilli'): 5});
+      final pdf = latin1.decode(await buildVendorOrderSlips(orders));
+      expect(pdf, startsWith('%PDF-'));
+      expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf), hasLength(2));
+    },
+  );
+
+  test(
+    'requests scope orders and bank writes to the signed-in vendor',
+    () async {
+      final client = await testClient((request) async {
+        final query = request.url.queryParameters;
+        switch ((request.method, request.url.pathSegments.last)) {
+          case ('GET', 'vendors'):
+            return jsonResponse([
+              {'id': 'vendor-a'},
+            ]);
+          case ('GET', 'orders'):
+            expect(query['vendor_id'], 'eq.vendor-a');
+            expect(query['menu_id'], 'eq.menu-a');
+            expect(query['status'], 'eq.cancelled');
+            return jsonResponse([_row('003', 10, cancelled: true)]);
+          case ('POST', 'vendor_bank_accounts'):
+            expect(query['on_conflict'], 'vendor_id');
+            expect(jsonDecode(request.body), {
+              'vendor_id': 'vendor-a',
+              'bank_name': 'Test Bank',
+              'account_holder_name': 'Test Account',
+              'account_number': '000123456',
+            });
+            return jsonResponse(null, status: 201);
+          default:
+            fail('Unexpected request ${request.method} ${request.url}');
+        }
+      });
+      final repository = VendorOrdersRepository(client);
+      final result = await repository.orders(menuId: _menu.id, cancelled: true);
+      expect(result.single.items.single.options.single.name, 'Chilli');
+      expect(result.single.cancelled, true);
+      await repository.saveBankDetails((
+        bank: 'Test Bank',
+        holder: 'Test Account',
+        number: '000123456',
+      ));
+    },
+  );
+
+  test('loads vendor notices and updates only the read timestamp', () async {
+    final client = await testClient((request) async {
+      final query = request.url.queryParameters;
+      switch ((request.method, request.url.pathSegments.last)) {
+        case ('GET', 'vendors'):
+          return jsonResponse([
+            {'id': 'vendor-a'},
+          ]);
+        case ('GET', 'notifications'):
+          expect(query['recipient_id'], startsWith('eq.'));
+          expect(query['type'], contains('new_order'));
+          expect(query['type'], contains('order_cancelled'));
+          expect(query['type'], contains('payout_processing'));
+          expect(query['type'], contains('payout_completed'));
+          return jsonResponse([
+            {
+              'id': 'notice-a',
+              'type': 'payout_completed',
+              'title': 'Payout completed',
+              'body': 'Your payout was transferred.',
+              'reference_id': 'payout-a',
+              'created_at': '2026-12-18T06:00:00Z',
+              'read_at': null,
+            },
+          ]);
+        case ('PATCH', 'notifications'):
+          expect(query['recipient_id'], startsWith('eq.'));
+          expect(query['id'], 'eq.notice-a');
+          expect(query['read_at'], 'is.null');
+          final payload = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(payload.keys, ['read_at']);
+          expect(DateTime.parse(payload['read_at'] as String).isUtc, true);
+          return jsonResponse(null, status: 200);
+        default:
+          fail('Unexpected request ${request.method} ${request.url}');
+      }
+    });
+    final repository = VendorOrdersRepository(client);
+    final notice = (await repository.notifications()).single;
+    expect(notice.type, 'payout_completed');
+    expect(notice.unread, true);
+    await repository.markRead(notice.id);
+  });
+
+  testWidgets(
+    'avatar opens Settings and the Orders tab holds the vendor order flow',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repository = _VendorOrdersFixture();
+      final catalog = VendorCatalog();
+      addTearDown(catalog.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: VendorDashboardPage(
+            name: 'Aina Kitchen',
+            catalog: catalog,
+            ordersRepository: repository,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(vendorOrderMenuLabel(_menu)), findsNothing);
+      expect(find.byKey(const ValueKey('vendor-tab-Settings')), findsNothing);
+      await tester.tap(find.byTooltip('Account options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.text('Payout bank account'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      final ordersTab = find.byKey(const ValueKey('vendor-tab-Orders'));
+      await tester.tap(ordersTab);
+      await tester.pumpAndSettle();
+      expect(find.text('Lunch · 18 Dec 2026'), findsOneWidget);
+      expect(find.text('Total orders · 2'), findsOneWidget);
+      expect(find.text('All menus'), findsNothing);
+      expect(find.text('Confirmed'), findsNothing);
+      expect(find.text('Cancelled'), findsNothing);
+      expect(find.text('W2E-001'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('vendor-menu-orders-menu-a')));
+      await tester.pumpAndSettle();
+      expect(find.text('W2E-001'), findsOneWidget);
+      expect(find.text('W2E-002'), findsOneWidget);
+      expect(repository.requests.last, (
+        menuId: 'menu-a',
+        cancelled: false,
+        limit: null,
+      ));
+      await tester.tap(find.text('Preparation summary'));
+      await tester.pumpAndSettle();
+      expect(find.text('5 × Rice bowl'), findsOneWidget);
+      expect(find.text('5 × Sauce · Chilli'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('W2E-001'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delivery block B1'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('vendor-tab-Menus')));
+      await tester.pumpAndSettle();
+      final viewOrders = find.text('View orders').first;
+      await tester.ensureVisible(viewOrders);
+      await tester.tap(viewOrders);
+      await tester.pumpAndSettle();
+      expect(ordersTab, findsNothing);
+      expect(find.text('Preparation summary'), findsOneWidget);
+      expect(repository.requests.last.menuId, isNotNull);
+    },
+  );
+}

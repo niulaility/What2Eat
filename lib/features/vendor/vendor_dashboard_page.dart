@@ -15,6 +15,11 @@ import 'vendor_food_editor.dart';
 import 'vendor_food_repository.dart';
 import 'vendor_menu_editor.dart';
 import 'vendor_menu_schedule_repository.dart';
+import 'vendor_order_notifications_page.dart';
+import 'vendor_order_preview.dart';
+import 'vendor_orders_page.dart';
+import 'vendor_orders_repository.dart';
+import 'vendor_payout_bank_page.dart';
 import 'vendor_ui.dart';
 
 class VendorDashboardPage extends StatefulWidget {
@@ -26,6 +31,7 @@ class VendorDashboardPage extends StatefulWidget {
     this.messagingRepository,
     this.foodRepository,
     this.scheduleRepository,
+    this.ordersRepository,
   });
   final String name;
 
@@ -40,6 +46,7 @@ class VendorDashboardPage extends StatefulWidget {
   /// catalog's own items are shown.
   final VendorFoodRepository? foodRepository;
   final VendorMenuScheduleRepository? scheduleRepository;
+  final VendorOrderDataSource? ordersRepository;
   @override
   State<VendorDashboardPage> createState() => _VendorDashboardPageState();
 }
@@ -49,6 +56,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   late String _name = widget.name;
   late final VendorCatalog _catalog = widget.catalog ?? VendorCatalog();
   final _scroll = ScrollController();
+  static const _ordersTab = 4;
   int _tab = 0;
   VendorMenuFilter _menuFilter = VendorMenuFilter.all;
   String? _category;
@@ -64,6 +72,11 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   bool _menusLoading = false;
   String? _menusError;
   final _busyMenus = <String>{};
+  late final VendorOrderDataSource? _ordersRepository =
+      widget.ordersRepository ??
+      (widget.catalog == null ? VendorOrderPreview() : null);
+  Future<bool>? _hasUnread;
+  void Function()? _stopWatchingOrders;
 
   void _selectCategory(String? id) => setState(() => _category = id);
 
@@ -76,6 +89,44 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     _scheduleMidnightRefresh();
     _loadFoods();
     _loadMenus();
+    _refreshNotifications();
+    _stopWatchingOrders = _ordersRepository?.watchNotifications((_) {
+      if (mounted) setState(_refreshNotifications);
+    });
+  }
+
+  void _refreshNotifications() {
+    _hasUnread = _ordersRepository?.hasUnreadNotifications();
+    _hasUnread?.ignore();
+  }
+
+  void _openMenuOrders(VendorMenu menu) {
+    final repository = _ordersRepository;
+    if (repository == null) return;
+    openVendorMenuOrders(context, repository, (
+      id: menu.id,
+      session: menu.session.name,
+      date: menu.date,
+    ));
+  }
+
+  Future<void> _openNotifications(VendorOrderDataSource repository) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => VendorOrderNotificationsPage(repository: repository),
+      ),
+    );
+    if (mounted) setState(_refreshNotifications);
+  }
+
+  void _openSettings() {
+    final repository = _ordersRepository;
+    if (repository == null) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => VendorPayoutBankPage(repository: repository),
+      ),
+    );
   }
 
   Future<void> _loadMenus() async {
@@ -140,19 +191,24 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshMenus();
+    if (state == AppLifecycleState.resumed) {
+      _refreshNotifications();
+      _refreshMenus();
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _midnightRefresh?.cancel();
+    _stopWatchingOrders?.call();
     _scroll.dispose();
     if (widget.catalog == null) _catalog.dispose();
     super.dispose();
   }
 
   void _navigate(int tab) {
+    if (_tab == tab) return;
     setState(() => _tab = tab);
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
@@ -301,13 +357,15 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       context,
       title: '$action menu?',
       action: action,
-      message: '${menu.session.label} · ${vendorDate(menu.date)}\n\n'
+      message:
+          '${menu.session.label} · ${vendorDate(menu.date)}\n\n'
           '${repository == null ? 'This changes the local preview only.' : 'Customers will see this meal session. The menu opens during its scheduled ordering window.'}',
     );
     if (!mounted || !confirmed) return;
     String message;
     if (repository == null) {
-      message = _catalog.setPublished(menu.id, true) ??
+      message =
+          _catalog.setPublished(menu.id, true) ??
           'Menu published in the local preview.';
     } else {
       if (!_busyMenus.add(menu.id)) return;
@@ -325,9 +383,8 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       }
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _closeOrders(VendorMenu menu) async {
@@ -457,6 +514,23 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
           ),
         ),
         actions: [
+          if (_ordersRepository case final repository?)
+            FutureBuilder<bool>(
+              future: _hasUnread,
+              builder: (context, snapshot) => IconButton(
+                tooltip: snapshot.data == true
+                    ? 'Notifications, unread updates'
+                    : 'Notifications',
+                onPressed: () => _openNotifications(repository),
+                icon: Badge(
+                  isLabelVisible: snapshot.data == true,
+                  child: const Icon(
+                    Icons.notifications_outlined,
+                    color: VendorColors.green,
+                  ),
+                ),
+              ),
+            ),
           PopupMenuButton<String>(
             tooltip: 'Account options',
             icon: const Icon(
@@ -466,10 +540,11 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
             ),
             onSelected: (value) {
               if (value == 'profile') _openProfile();
+              if (value == 'settings') _openSettings();
               if (value == 'logout') _logout();
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
+            itemBuilder: (_) => [
+              const PopupMenuItem(
                 value: 'profile',
                 child: Row(
                   children: [
@@ -479,7 +554,18 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                   ],
                 ),
               ),
-              PopupMenuItem(
+              if (_ordersRepository != null)
+                const PopupMenuItem(
+                  value: 'settings',
+                  child: Row(
+                    children: [
+                      Icon(Icons.settings_outlined, size: 20),
+                      SizedBox(width: 12),
+                      Text('Settings'),
+                    ],
+                  ),
+                ),
+              const PopupMenuItem(
                 value: 'logout',
                 child: Row(
                   children: [
@@ -497,44 +583,52 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       body: CustomPaint(
         painter: DashboardBackdrop(),
         child: SizedBox.expand(
-          child: SingleChildScrollView(
-            key: const ValueKey('vendor-dashboard-scroll'),
-            controller: _scroll,
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 850),
-                child: ListenableBuilder(
-                  listenable: _catalog,
-                  builder: (context, _) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      switch (_tab) {
-                        1 => _menusPage(),
-                        2 => _foodsPage(),
-                        _ => _home(),
-                      },
-                      if (_tab != 2 && _menusLoading)
-                        const LinearProgressIndicator(),
-                      if (_tab != 2 && _menusError != null) ...[
-                        Text(_menusError!, style: vendorText(15)),
-                        TextButton(
-                          onPressed: _loadMenus,
-                          child: const Text('Retry menus'),
+          child: _tab == _ordersTab && _ordersRepository != null
+              ? Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 850),
+                    child: VendorOrdersPage(repository: _ordersRepository),
+                  ),
+                )
+              : SingleChildScrollView(
+                  key: const ValueKey('vendor-dashboard-scroll'),
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 850),
+                      child: ListenableBuilder(
+                        listenable: _catalog,
+                        builder: (context, _) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            switch (_tab) {
+                              1 => _menusPage(),
+                              2 => _foodsPage(),
+                              _ => _home(),
+                            },
+                            if (_tab != 2 && _menusLoading)
+                              const LinearProgressIndicator(),
+                            if (_tab != 2 && _menusError != null) ...[
+                              Text(_menusError!, style: vendorText(15)),
+                              TextButton(
+                                onPressed: _loadMenus,
+                                child: const Text('Retry menus'),
+                              ),
+                            ],
+                            if (!(_tab == 2 && _foodRepository != null))
+                              VendorPreviewNote(
+                                message:
+                                    _scheduleRepository != null && _tab != 2
+                                    ? 'Drafts and published menus are saved to Supabase.'
+                                    : null,
+                              ),
+                          ],
                         ),
-                      ],
-                      if (!(_tab == 2 && _foodRepository != null))
-                        VendorPreviewNote(
-                          message: _scheduleRepository != null && _tab != 2
-                              ? 'Drafts and published menus are saved to Supabase.'
-                              : null,
-                        ),
-                    ],
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-          ),
         ),
       ),
       bottomNavigationBar: SafeArea(
@@ -554,16 +648,16 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                 (1, 'Menus', Icons.calendar_month_outlined),
                 (2, 'Food', Icons.restaurant_menu),
                 (3, 'Messages', Icons.chat_bubble_outline),
-                (4, 'Settings', Icons.settings_outlined),
+                (_ordersTab, 'Orders', Icons.receipt_long_outlined),
               ])
                 Expanded(
                   child: Semantics(
                     selected: _tab == index,
                     button: true,
-                    enabled: index != 4,
+                    enabled: index != _ordersTab || _ordersRepository != null,
                     child: InkWell(
                       key: ValueKey('vendor-tab-$label'),
-                      onTap: index == 4
+                      onTap: index == _ordersTab && _ordersRepository == null
                           ? null
                           : index == 3
                           ? () => Navigator.of(context).push<void>(
@@ -991,10 +1085,15 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                 background: VendorColors.dangerSurface,
                 foreground: VendorColors.danger,
               ),
-              onPressed: busy
-                  ? null
-                  : () => _deleteMenu(menu),
+              onPressed: busy ? null : () => _deleteMenu(menu),
               child: const Text('Delete'),
+            ),
+          ] else if (_ordersRepository?.isPreview == false) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => _openMenuOrders(menu),
+              icon: const Icon(Icons.receipt_long_outlined),
+              label: const Text('View orders'),
             ),
           ],
         ],
