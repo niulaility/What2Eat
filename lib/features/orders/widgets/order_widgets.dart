@@ -211,10 +211,16 @@ class OrderLinesSummary extends StatelessWidget {
           ),
         ),
       const Divider(color: What2EatTheme.divider, height: 20),
-      Row(
-        children: [
-          Expanded(
-            child: Text(
+      // Label and amount side by side; the amount drops below the label
+      // when large text leaves no room.
+      SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          children: [
+            Text(
               totalLabel,
               style: const TextStyle(
                 fontSize: 16,
@@ -222,16 +228,16 @@ class OrderLinesSummary extends StatelessWidget {
                 color: What2EatTheme.darkGreenText,
               ),
             ),
-          ),
-          Text(
-            formatRm(totalCents),
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: What2EatTheme.darkGreenText,
+            Text(
+              formatRm(totalCents),
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: What2EatTheme.darkGreenText,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ],
   );
