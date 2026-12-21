@@ -9,6 +9,7 @@ import 'vendor_application_details_page.dart';
 import 'vendor_application_repository.dart';
 import 'admin_accounts_page.dart';
 import 'admin_accounts_repository.dart';
+import 'admin_payments_page.dart';
 import 'admin_reviews_page.dart';
 import 'admin_universities_page.dart';
 import 'admin_universities_repository.dart';
@@ -206,6 +207,18 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   ],
                 ),
               ),
+              // Moved here from the bottom bar; not built yet.
+              PopupMenuItem(
+                value: 'settings',
+                enabled: false,
+                child: Row(
+                  children: [
+                    Icon(Icons.settings_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('Settings'),
+                  ],
+                ),
+              ),
               PopupMenuItem(
                 value: 'logout',
                 child: Row(
@@ -253,6 +266,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                         AdminUniversitiesPage(
                           repository: widget.universitiesRepository,
                         )
+                      else if (_selectedTab == 4)
+                        const AdminPaymentsPage()
                       else ...[
                         Text.rich(
                           TextSpan(
@@ -363,6 +378,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                             ],
                           ),
                         ),
+                        const SizedBox(height: 24),
+                        PaymentsOverviewPanel(onOpen: () => _selectTab(4)),
                       ],
                     ],
                   ),
@@ -389,18 +406,15 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 (label: 'Reviews', icon: Icons.fact_check_outlined),
                 (label: 'Accounts', icon: Icons.people_outline),
                 (label: 'Universities', icon: Icons.school_outlined),
-                (label: 'Settings', icon: Icons.settings_outlined),
+                (label: 'Payments', icon: Icons.payments_outlined),
               ])
                 Expanded(
                   child: Semantics(
                     selected: _tabSelected(tab.label),
                     button: true,
-                    enabled: _tabEnabled(tab.label),
                     child: InkWell(
                       key: ValueKey('admin-tab-${tab.label}'),
-                      onTap: _tabEnabled(tab.label)
-                          ? () => _selectTab(_tabIndex(tab.label))
-                          : null,
+                      onTap: () => _selectTab(_tabIndex(tab.label)),
                       borderRadius: BorderRadius.circular(18),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 3),
@@ -461,12 +475,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     'Reviews' => 1,
     'Accounts' => 2,
     'Universities' => 3,
+    'Payments' => 4,
     _ => 0,
   };
-  bool _tabEnabled(String label) =>
-      ['Home', 'Reviews', 'Accounts', 'Universities'].contains(label);
-  bool _tabSelected(String label) =>
-      _tabEnabled(label) && _tabIndex(label) == _selectedTab;
+  bool _tabSelected(String label) => _tabIndex(label) == _selectedTab;
 
   Widget _pendingApplications(List<VendorApplication> applications) {
     final pending =

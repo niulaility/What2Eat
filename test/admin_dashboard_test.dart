@@ -254,6 +254,38 @@ void main() {
     });
   }
 
+  testWidgets('Payments has its own tab; Settings moved to the profile menu', (
+    tester,
+  ) async {
+    await openDashboard(tester);
+    expect(find.byKey(const ValueKey('admin-tab-Settings')), findsNothing);
+    // The Home panel jumps to the Payments tab.
+    final open = find.byKey(const ValueKey('open-payments'));
+    await tester.ensureVisible(open);
+    await tester.pumpAndSettle();
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(find.text('Customer payments'), findsOneWidget);
+    expect(find.byKey(const ValueKey('payment-p1')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('admin-tab-Home')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('admin-tab-Payments')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('payment-p1')), findsOneWidget);
+    // Profile, Settings (not built yet) and Logout.
+    await tester.tap(find.byTooltip('Account options'));
+    await tester.pumpAndSettle();
+    expect(find.text('Profile'), findsOneWidget);
+    expect(find.text('Logout'), findsOneWidget);
+    final settings = tester.widget<PopupMenuItem<String>>(
+      find.ancestor(
+        of: find.text('Settings'),
+        matching: find.byType(PopupMenuItem<String>),
+      ),
+    );
+    expect(settings.enabled, isFalse);
+  });
+
   testWidgets('Account load errors can be retried', (tester) async {
     final accounts = FakeAdminAccountsRepository()
       ..failure = const VendorApplicationFailure('Accounts offline.');
@@ -331,12 +363,6 @@ void main() {
     (tester) async {
       final repo = FakeVendorApplicationRepository()..emailSent = false;
       await openDashboard(tester, applications: repo);
-      for (final tab in ['Settings']) {
-        expect(
-          tester.widget<InkWell>(find.byKey(ValueKey('admin-tab-$tab'))).onTap,
-          isNull,
-        );
-      }
       final card = find.byKey(const ValueKey('admin-application-app-001'));
       await tester.tap(card);
       await tester.pumpAndSettle();
