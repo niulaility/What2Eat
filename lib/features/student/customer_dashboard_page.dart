@@ -7,6 +7,7 @@ import '../authentication/auth_page.dart';
 import '../profile/account_page.dart';
 import '../messaging/messaging_pages.dart';
 import '../messaging/messaging_repository.dart';
+import '../orders/order_history_page.dart';
 import '../../shared/widgets/dashboard_backdrop.dart';
 import 'data/customer_discovery_repository.dart';
 import 'data/customer_menu_repository.dart';
@@ -627,10 +628,20 @@ class _CustomerDashboardPageState extends State<CustomerDashboardPage> {
               child: Semantics(
                 selected: tab.label == 'Home',
                 button: true,
-                enabled: tab.label == 'Home' || tab.label == 'Messages',
+                enabled: const [
+                  'Home',
+                  'Orders',
+                  'Messages',
+                ].contains(tab.label),
                 child: InkWell(
                   key: ValueKey('customer-tab-${tab.label}'),
-                  onTap: tab.label == 'Messages'
+                  onTap: tab.label == 'Orders'
+                      ? () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => const OrderHistoryPage(),
+                          ),
+                        )
+                      : tab.label == 'Messages'
                       ? () => Navigator.of(context).push<void>(
                           MaterialPageRoute(
                             builder: (_) => MessagesPage(
