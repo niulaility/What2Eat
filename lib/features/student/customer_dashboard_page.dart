@@ -9,6 +9,7 @@ import '../messaging/messaging_pages.dart';
 import '../messaging/messaging_repository.dart';
 import '../orders/order_history_page.dart';
 import '../../shared/widgets/dashboard_backdrop.dart';
+import '../../shared/widgets/sliding_tab_bar.dart';
 import 'data/customer_discovery_repository.dart';
 import 'data/customer_menu_repository.dart';
 import 'models/customer_discovery_models.dart';
@@ -47,6 +48,11 @@ class _CustomerDashboardPageState extends State<CustomerDashboardPage> {
   List<VendorProfile>? _searchResults;
   String? _selectedUniversityId;
   bool _hasInitializedUniversity = false;
+
+  /// Selected bottom tab. Each tab's page is built the first time it is
+  /// opened and then kept, so switching back keeps its state.
+  int _tab = 0;
+  final _openedTabs = <int>{0};
   String _searchQuery = '';
   Timer? _searchDebounce;
   int _searchRequestToken = 0;
@@ -406,298 +412,256 @@ class _CustomerDashboardPageState extends State<CustomerDashboardPage> {
 
     return Scaffold(
       backgroundColor: What2EatTheme.creamBackground,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        backgroundColor: What2EatTheme.creamBackground,
-        surfaceTintColor: Colors.transparent,
-        toolbarHeight: 72,
-        titleSpacing: 16,
-        elevation: 0,
-        title: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: What2EatTheme.goldenYellow,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(
-                  Icons.ramen_dining_rounded,
-                  size: 28,
-                  color: What2EatTheme.darkGreenText,
-                ),
-              ),
-              const SizedBox(width: 10),
-              const Text(
-                'What2Eat',
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w700,
-                  color: What2EatTheme.forestGreen,
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          PopupMenuButton<String>(
-            icon: const Icon(
-              Icons.account_circle_outlined,
-              size: 28,
-              color: What2EatTheme.forestGreen,
-            ),
-            tooltip: 'Account options',
-            onSelected: (value) {
-              if (value == 'profile') {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => AccountPage(
-                      onUpdated: (profile) {
-                        if (mounted) {
-                          setState(() {
-                            _name = profile.displayName;
-                            if (profile.universityId == null ||
-                                _universities.any(
-                                  (u) => u.id == profile.universityId,
-                                )) {
-                              _selectedUniversityId = profile.universityId;
-                              _hasInitializedUniversity = true;
-                            }
-                          });
-                        }
-                      },
+      // Other tabs show their own title bar.
+      appBar: _tab != 0
+          ? null
+          : AppBar(
+              automaticallyImplyLeading: false,
+              backgroundColor: What2EatTheme.creamBackground,
+              surfaceTintColor: Colors.transparent,
+              toolbarHeight: 72,
+              titleSpacing: 16,
+              elevation: 0,
+              title: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: What2EatTheme.goldenYellow,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.ramen_dining_rounded,
+                        size: 28,
+                        color: What2EatTheme.darkGreenText,
+                      ),
                     ),
+                    const SizedBox(width: 10),
+                    const Text(
+                      'What2Eat',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                        color: What2EatTheme.forestGreen,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                PopupMenuButton<String>(
+                  icon: const Icon(
+                    Icons.account_circle_outlined,
+                    size: 28,
+                    color: What2EatTheme.forestGreen,
                   ),
-                );
-              } else if (value == 'logout') {
-                _logout(context);
-              }
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem(
-                value: 'profile',
-                child: Row(
-                  children: [
-                    Icon(Icons.person_outline, size: 20),
-                    SizedBox(width: 12),
-                    Text('Profile'),
+                  tooltip: 'Account options',
+                  onSelected: (value) {
+                    if (value == 'profile') {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => AccountPage(
+                            onUpdated: (profile) {
+                              if (mounted) {
+                                setState(() {
+                                  _name = profile.displayName;
+                                  if (profile.universityId == null ||
+                                      _universities.any(
+                                        (u) => u.id == profile.universityId,
+                                      )) {
+                                    _selectedUniversityId =
+                                        profile.universityId;
+                                    _hasInitializedUniversity = true;
+                                  }
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                      );
+                    } else if (value == 'logout') {
+                      _logout(context);
+                    }
+                  },
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: 'profile',
+                      child: Row(
+                        children: [
+                          Icon(Icons.person_outline, size: 20),
+                          SizedBox(width: 12),
+                          Text('Profile'),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'logout',
+                      child: Row(
+                        children: [
+                          Icon(Icons.logout, size: 20, color: Colors.redAccent),
+                          SizedBox(width: 12),
+                          Text(
+                            'Logout',
+                            style: TextStyle(color: Colors.redAccent),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
-              ),
-              PopupMenuItem(
-                value: 'logout',
-                child: Row(
-                  children: [
-                    Icon(Icons.logout, size: 20, color: Colors.redAccent),
-                    SizedBox(width: 12),
-                    Text('Logout', style: TextStyle(color: Colors.redAccent)),
-                  ],
-                ),
-              ),
-            ],
+                const SizedBox(width: 8),
+              ],
+            ),
+      body: IndexedStack(
+        index: _tab,
+        children: [
+          CustomPaint(
+            painter: DashboardBackdrop(),
+            child: SizedBox.expand(
+              child: _isLoading
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        color: What2EatTheme.forestGreen,
+                      ),
+                    )
+                  : _errorMessage != null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.cloud_off_outlined,
+                              size: 44,
+                              color: What2EatTheme.oliveAccent,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              _errorMessage!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: What2EatTheme.darkGreenText,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            FilledButton(
+                              onPressed: _loadData,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: What2EatTheme.goldenYellow,
+                                foregroundColor: What2EatTheme.darkGreenText,
+                              ),
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTap: () => FocusScope.of(context).unfocus(),
+                      child: RefreshIndicator(
+                        color: What2EatTheme.forestGreen,
+                        onRefresh: _loadData,
+                        child: ListView(
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 24),
+                              child: Text.rich(
+                                TextSpan(
+                                  children: [
+                                    const TextSpan(
+                                      text: 'Welcome back, ',
+                                      style: TextStyle(
+                                        fontSize: 22,
+                                        color: What2EatTheme.mutedText,
+                                        fontWeight: FontWeight.w400,
+                                      ),
+                                    ),
+                                    TextSpan(
+                                      text: '$firstName! 👋',
+                                      style: const TextStyle(
+                                        fontSize: 28,
+                                        fontWeight: FontWeight.w700,
+                                        color: What2EatTheme.darkGreenText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                style: const TextStyle(
+                                  fontFamily: 'Roboto',
+                                  fontSize: 22,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                            _buildUniversitySelector(selectedUni),
+                            const SizedBox(height: 12),
+                            _buildSearchField(),
+                            const SizedBox(height: 12),
+                            _buildMealDateFilter(),
+                            const SizedBox(height: 18),
+                            _buildVendorsList(),
+                          ],
+                        ),
+                      ),
+                    ),
+            ),
           ),
-          const SizedBox(width: 8),
+          for (final (index, page) in [
+            (
+              1,
+              () => const ComingSoonTab(
+                title: 'Explore',
+                icon: Icons.travel_explore_rounded,
+                message:
+                    'Explore is coming soon. For now, find vendors on Home.',
+              ),
+            ),
+            (2, () => const OrderHistoryPage()),
+            (3, () => MessagesPage(repository: widget.messagingRepository)),
+            (
+              4,
+              () => const ComingSoonTab(
+                title: 'Settings',
+                icon: Icons.settings_outlined,
+                message:
+                    'Settings are coming soon. You can edit your profile '
+                    'from the account button on Home.',
+              ),
+            ),
+          ])
+            _openedTabs.contains(index) ? page() : const SizedBox.shrink(),
         ],
       ),
-      body: CustomPaint(
-        painter: DashboardBackdrop(),
-        child: SizedBox.expand(
-          child: _isLoading
-              ? const Center(
-                  child: CircularProgressIndicator(
-                    color: What2EatTheme.forestGreen,
-                  ),
-                )
-              : _errorMessage != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.cloud_off_outlined,
-                          size: 44,
-                          color: What2EatTheme.oliveAccent,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          _errorMessage!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: What2EatTheme.darkGreenText,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        FilledButton(
-                          onPressed: _loadData,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: What2EatTheme.goldenYellow,
-                            foregroundColor: What2EatTheme.darkGreenText,
-                          ),
-                          child: const Text('Retry'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: () => FocusScope.of(context).unfocus(),
-                  child: RefreshIndicator(
-                    color: What2EatTheme.forestGreen,
-                    onRefresh: _loadData,
-                    child: ListView(
-                      keyboardDismissBehavior:
-                          ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 24),
-                          child: Text.rich(
-                            TextSpan(
-                              children: [
-                                const TextSpan(
-                                  text: 'Welcome back, ',
-                                  style: TextStyle(
-                                    fontSize: 22,
-                                    color: What2EatTheme.mutedText,
-                                    fontWeight: FontWeight.w400,
-                                  ),
-                                ),
-                                TextSpan(
-                                  text: '$firstName! 👋',
-                                  style: const TextStyle(
-                                    fontSize: 28,
-                                    fontWeight: FontWeight.w700,
-                                    color: What2EatTheme.darkGreenText,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            style: const TextStyle(
-                              fontFamily: 'Roboto',
-                              fontSize: 22,
-                              height: 1.4,
-                            ),
-                          ),
-                        ),
-                        _buildUniversitySelector(selectedUni),
-                        const SizedBox(height: 12),
-                        _buildSearchField(),
-                        const SizedBox(height: 12),
-                        _buildMealDateFilter(),
-                        const SizedBox(height: 18),
-                        _buildVendorsList(),
-                      ],
-                    ),
-                  ),
-                ),
-        ),
-      ),
-      bottomNavigationBar: _buildNavigationBar(),
-    );
-  }
-
-  Widget _buildNavigationBar() => SafeArea(
-    top: false,
-    child: Container(
-      key: const ValueKey('customer-navigation'),
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-      decoration: BoxDecoration(
-        color: What2EatTheme.creamBackground,
-        borderRadius: BorderRadius.circular(25),
-        border: Border.all(color: What2EatTheme.darkGreenText, width: .8),
-      ),
-      child: Row(
-        children: [
-          for (final tab in const [
+      bottomNavigationBar: KeyedSubtree(
+        key: const ValueKey('customer-navigation'),
+        child: SlidingTabBar(
+          keyPrefix: 'customer',
+          selected: _tab,
+          onSelected: (index) => setState(() {
+            _tab = index;
+            _openedTabs.add(index);
+          }),
+          tabs: const [
             (label: 'Home', icon: Icons.home_outlined),
             (label: 'Explore', icon: Icons.search_rounded),
             (label: 'Orders', icon: Icons.inventory_2_outlined),
             (label: 'Messages', icon: Icons.chat_bubble_outline_rounded),
             (label: 'Settings', icon: Icons.settings_outlined),
-          ])
-            Expanded(
-              child: Semantics(
-                selected: tab.label == 'Home',
-                button: true,
-                enabled: const [
-                  'Home',
-                  'Orders',
-                  'Messages',
-                ].contains(tab.label),
-                child: InkWell(
-                  key: ValueKey('customer-tab-${tab.label}'),
-                  onTap: tab.label == 'Orders'
-                      ? () => Navigator.of(context).push<void>(
-                          MaterialPageRoute(
-                            builder: (_) => const OrderHistoryPage(),
-                          ),
-                        )
-                      : tab.label == 'Messages'
-                      ? () => Navigator.of(context).push<void>(
-                          MaterialPageRoute(
-                            builder: (_) => MessagesPage(
-                              repository: widget.messagingRepository,
-                            ),
-                          ),
-                        )
-                      : tab.label == 'Home'
-                      ? () {}
-                      : null,
-                  borderRadius: BorderRadius.circular(18),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tab.label == 'Home'
-                                ? What2EatTheme.goldenYellow
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Icon(
-                            tab.icon,
-                            size: 25,
-                            color: tab.label == 'Home'
-                                ? What2EatTheme.forestGreen
-                                : What2EatTheme.mutedText,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          tab.label,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            height: 1.2,
-                            fontWeight: FontWeight.w600,
-                            color: What2EatTheme.darkGreenText,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _buildUniversitySelector(UniversityOption? selectedUni) {
     return InkWell(

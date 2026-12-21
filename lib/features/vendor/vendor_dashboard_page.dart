@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../shared/widgets/dashboard_backdrop.dart';
+import '../../shared/widgets/sliding_tab_bar.dart';
 import '../authentication/auth_page.dart';
 import '../profile/account_page.dart';
 import '../profile/profile_repository.dart';
@@ -477,237 +478,186 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     data: vendorThemeData(context),
     child: Scaffold(
       backgroundColor: VendorColors.cream,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        backgroundColor: VendorColors.cream,
-        surfaceTintColor: Colors.transparent,
-        toolbarHeight: 72,
-        titleSpacing: 16,
-        title: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: VendorColors.gold,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(
-                  Icons.ramen_dining_rounded,
-                  size: 28,
-                  color: VendorColors.ink,
+      // Messages shows its own title bar; the tab bar stays visible.
+      appBar: _tab == 3
+          ? null
+          : AppBar(
+              automaticallyImplyLeading: false,
+              backgroundColor: VendorColors.cream,
+              surfaceTintColor: Colors.transparent,
+              toolbarHeight: 72,
+              titleSpacing: 16,
+              title: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: VendorColors.gold,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.ramen_dining_rounded,
+                        size: 28,
+                        color: VendorColors.ink,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'What2Eat',
+                      style: vendorText(
+                        24,
+                        weight: FontWeight.w700,
+                        color: VendorColors.green,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 10),
-              Text(
-                'What2Eat',
-                style: vendorText(
-                  24,
-                  weight: FontWeight.w700,
-                  color: VendorColors.green,
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          if (_ordersRepository case final repository?)
-            FutureBuilder<bool>(
-              future: _hasUnread,
-              builder: (context, snapshot) => IconButton(
-                tooltip: snapshot.data == true
-                    ? 'Notifications, unread updates'
-                    : 'Notifications',
-                onPressed: () => _openNotifications(repository),
-                icon: Badge(
-                  isLabelVisible: snapshot.data == true,
-                  child: const Icon(
-                    Icons.notifications_outlined,
+              actions: [
+                if (_ordersRepository case final repository?)
+                  FutureBuilder<bool>(
+                    future: _hasUnread,
+                    builder: (context, snapshot) => IconButton(
+                      tooltip: snapshot.data == true
+                          ? 'Notifications, unread updates'
+                          : 'Notifications',
+                      onPressed: () => _openNotifications(repository),
+                      icon: Badge(
+                        isLabelVisible: snapshot.data == true,
+                        child: const Icon(
+                          Icons.notifications_outlined,
+                          color: VendorColors.green,
+                        ),
+                      ),
+                    ),
+                  ),
+                PopupMenuButton<String>(
+                  tooltip: 'Account options',
+                  icon: const Icon(
+                    Icons.account_circle_outlined,
+                    size: 28,
                     color: VendorColors.green,
                   ),
-                ),
-              ),
-            ),
-          PopupMenuButton<String>(
-            tooltip: 'Account options',
-            icon: const Icon(
-              Icons.account_circle_outlined,
-              size: 28,
-              color: VendorColors.green,
-            ),
-            onSelected: (value) {
-              if (value == 'profile') _openProfile();
-              if (value == 'settings') _openSettings();
-              if (value == 'logout') _logout();
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: 'profile',
-                child: Row(
-                  children: [
-                    Icon(Icons.person_outline, size: 20),
-                    SizedBox(width: 12),
-                    Text('Profile'),
+                  onSelected: (value) {
+                    if (value == 'profile') _openProfile();
+                    if (value == 'settings') _openSettings();
+                    if (value == 'logout') _logout();
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
+                      value: 'profile',
+                      child: Row(
+                        children: [
+                          Icon(Icons.person_outline, size: 20),
+                          SizedBox(width: 12),
+                          Text('Profile'),
+                        ],
+                      ),
+                    ),
+                    if (_ordersRepository != null)
+                      const PopupMenuItem(
+                        value: 'settings',
+                        child: Row(
+                          children: [
+                            Icon(Icons.settings_outlined, size: 20),
+                            SizedBox(width: 12),
+                            Text('Settings'),
+                          ],
+                        ),
+                      ),
+                    const PopupMenuItem(
+                      value: 'logout',
+                      child: Row(
+                        children: [
+                          Icon(Icons.logout, size: 20, color: Colors.redAccent),
+                          SizedBox(width: 12),
+                          Text(
+                            'Logout',
+                            style: TextStyle(color: Colors.redAccent),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
+                const SizedBox(width: 8),
+              ],
+            ),
+      body: _tab == 3
+          ? MessagesPage(repository: widget.messagingRepository)
+          : CustomPaint(
+              painter: DashboardBackdrop(),
+              child: SizedBox.expand(
+                child: _tab == _ordersTab && _ordersRepository != null
+                    ? Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 850),
+                          child: VendorOrdersPage(
+                            repository: _ordersRepository,
+                          ),
+                        ),
+                      )
+                    : SingleChildScrollView(
+                        key: const ValueKey('vendor-dashboard-scroll'),
+                        controller: _scroll,
+                        padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 850),
+                            child: ListenableBuilder(
+                              listenable: _catalog,
+                              builder: (context, _) => Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  switch (_tab) {
+                                    1 => _menusPage(),
+                                    2 => _foodsPage(),
+                                    _ => _home(),
+                                  },
+                                  if (_tab != 2 && _menusLoading)
+                                    const LinearProgressIndicator(),
+                                  if (_tab != 2 && _menusError != null) ...[
+                                    Text(_menusError!, style: vendorText(15)),
+                                    TextButton(
+                                      onPressed: _loadMenus,
+                                      child: const Text('Retry menus'),
+                                    ),
+                                  ],
+                                  if (!(_tab == 2 && _foodRepository != null))
+                                    VendorPreviewNote(
+                                      message:
+                                          _scheduleRepository != null &&
+                                              _tab != 2
+                                          ? 'Drafts and published menus are saved to Supabase.'
+                                          : null,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
               ),
-              if (_ordersRepository != null)
-                const PopupMenuItem(
-                  value: 'settings',
-                  child: Row(
-                    children: [
-                      Icon(Icons.settings_outlined, size: 20),
-                      SizedBox(width: 12),
-                      Text('Settings'),
-                    ],
-                  ),
-                ),
-              const PopupMenuItem(
-                value: 'logout',
-                child: Row(
-                  children: [
-                    Icon(Icons.logout, size: 20, color: Colors.redAccent),
-                    SizedBox(width: 12),
-                    Text('Logout', style: TextStyle(color: Colors.redAccent)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(width: 8),
+            ),
+      bottomNavigationBar: SlidingTabBar(
+        keyPrefix: 'vendor',
+        selected: _tab,
+        onSelected: (index) {
+          if (index != _ordersTab || _ordersRepository != null) {
+            _navigate(index);
+          }
+        },
+        tabs: const [
+          (label: 'Home', icon: Icons.home_outlined),
+          (label: 'Menus', icon: Icons.calendar_month_outlined),
+          (label: 'Food', icon: Icons.restaurant_menu),
+          (label: 'Messages', icon: Icons.chat_bubble_outline),
+          (label: 'Orders', icon: Icons.receipt_long_outlined),
         ],
-      ),
-      body: CustomPaint(
-        painter: DashboardBackdrop(),
-        child: SizedBox.expand(
-          child: _tab == _ordersTab && _ordersRepository != null
-              ? Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 850),
-                    child: VendorOrdersPage(repository: _ordersRepository),
-                  ),
-                )
-              : SingleChildScrollView(
-                  key: const ValueKey('vendor-dashboard-scroll'),
-                  controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 850),
-                      child: ListenableBuilder(
-                        listenable: _catalog,
-                        builder: (context, _) => Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            switch (_tab) {
-                              1 => _menusPage(),
-                              2 => _foodsPage(),
-                              _ => _home(),
-                            },
-                            if (_tab != 2 && _menusLoading)
-                              const LinearProgressIndicator(),
-                            if (_tab != 2 && _menusError != null) ...[
-                              Text(_menusError!, style: vendorText(15)),
-                              TextButton(
-                                onPressed: _loadMenus,
-                                child: const Text('Retry menus'),
-                              ),
-                            ],
-                            if (!(_tab == 2 && _foodRepository != null))
-                              VendorPreviewNote(
-                                message:
-                                    _scheduleRepository != null && _tab != 2
-                                    ? 'Drafts and published menus are saved to Supabase.'
-                                    : null,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-        ),
-      ),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-          decoration: BoxDecoration(
-            color: VendorColors.cream,
-            borderRadius: BorderRadius.circular(25),
-            border: Border.all(color: VendorColors.ink, width: .8),
-          ),
-          child: Row(
-            children: [
-              for (final (index, label, icon) in const [
-                (0, 'Home', Icons.home_outlined),
-                (1, 'Menus', Icons.calendar_month_outlined),
-                (2, 'Food', Icons.restaurant_menu),
-                (3, 'Messages', Icons.chat_bubble_outline),
-                (_ordersTab, 'Orders', Icons.receipt_long_outlined),
-              ])
-                Expanded(
-                  child: Semantics(
-                    selected: _tab == index,
-                    button: true,
-                    enabled: index != _ordersTab || _ordersRepository != null,
-                    child: InkWell(
-                      key: ValueKey('vendor-tab-$label'),
-                      onTap: index == _ordersTab && _ordersRepository == null
-                          ? null
-                          : index == 3
-                          ? () => Navigator.of(context).push<void>(
-                              MaterialPageRoute(
-                                builder: (_) => MessagesPage(
-                                  repository: widget.messagingRepository,
-                                ),
-                              ),
-                            )
-                          : () => _navigate(index),
-                      borderRadius: BorderRadius.circular(18),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _tab == index
-                                    ? VendorColors.gold
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Icon(
-                                icon,
-                                size: 25,
-                                color: _tab == index
-                                    ? VendorColors.green
-                                    : VendorColors.muted,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              label,
-                              textAlign: TextAlign.center,
-                              style: vendorText(12, weight: FontWeight.w600),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
       ),
     ),
   );
