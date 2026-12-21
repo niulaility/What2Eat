@@ -76,6 +76,50 @@ void main() {
     expect(find.text('Card declined by the bank.'), findsOneWidget);
   });
 
+  testWidgets('Payouts show net amounts, fees and the bank account', (
+    tester,
+  ) async {
+    await openPayments(tester);
+    await tester.tap(find.text('Payouts'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('payout-o1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('payment-p1')), findsNothing);
+    expect(find.text('Maybank ···· 4821'), findsWidgets);
+    expect(find.text('RM 17.70'), findsOneWidget); // fees: 4.05 + 13.65
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('payouts-filter-failed')),
+    );
+    expect(find.text('1 record'), findsOneWidget);
+    await tapVisible(tester, find.byKey(const ValueKey('payout-o3')));
+    final sheet = find.byKey(const ValueKey('record-details'));
+    // RM 180.00 order total minus the RM 9.00 platform fee.
+    for (final text in [
+      'RM 171.00',
+      '− RM 9.00',
+      'No bank account added by the vendor.',
+    ]) {
+      expect(find.descendant(of: sheet, matching: find.text(text)), findsOne);
+    }
+  });
+
+  testWidgets('Payouts can be searched and switched back to payments', (
+    tester,
+  ) async {
+    await openPayments(tester);
+    await tester.tap(find.text('Payouts'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('payouts-search')),
+      'mama siti',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2 records'), findsOneWidget);
+    await tester.tap(find.text('Payments'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('payment-p1')), findsOneWidget);
+  });
+
   testWidgets('Home panel shows payment totals and opens the tab', (
     tester,
   ) async {
@@ -86,6 +130,7 @@ void main() {
     );
     expect(find.text('RM 23.70'), findsOneWidget);
     expect(find.text('RM 8.90'), findsOneWidget); // pending
+    expect(find.text('RM 222.30'), findsOneWidget); // payouts processing
     await tester.tap(find.byKey(const ValueKey('open-payments')));
     expect(opened, 1);
   });
@@ -93,6 +138,13 @@ void main() {
   for (final size in [(320.0, 2.0), (360.0, 1.5), (900.0, 1.0)]) {
     testWidgets('Fits ${size.$1} wide at ${size.$2}x text', (tester) async {
       await openPayments(tester, width: size.$1, scale: size.$2);
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 3000));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Payouts'));
+      await tester.pumpAndSettle();
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -3000));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
