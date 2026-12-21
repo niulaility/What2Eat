@@ -5,6 +5,7 @@ import '../authentication/auth_page.dart';
 import '../profile/account_page.dart';
 import '../profile/profile_repository.dart';
 import '../../shared/widgets/dashboard_backdrop.dart';
+import '../../shared/widgets/sliding_tab_bar.dart';
 import 'vendor_application_details_page.dart';
 import 'vendor_application_repository.dart';
 import 'admin_accounts_page.dart';
@@ -389,96 +390,20 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           ),
         ),
       ),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-          decoration: BoxDecoration(
-            color: _cream,
-            borderRadius: BorderRadius.circular(25),
-            border: Border.all(color: _ink, width: .8),
-          ),
-          child: Row(
-            children: [
-              for (final tab in const [
-                (label: 'Home', icon: Icons.home_outlined),
-                (label: 'Reviews', icon: Icons.fact_check_outlined),
-                (label: 'Accounts', icon: Icons.people_outline),
-                (label: 'Universities', icon: Icons.school_outlined),
-                (label: 'Payments', icon: Icons.payments_outlined),
-              ])
-                Expanded(
-                  child: Semantics(
-                    selected: _tabSelected(tab.label),
-                    button: true,
-                    child: InkWell(
-                      key: ValueKey('admin-tab-${tab.label}'),
-                      onTap: () => _selectTab(_tabIndex(tab.label)),
-                      borderRadius: BorderRadius.circular(18),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 15,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _tabSelected(tab.label)
-                                    ? _gold
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Icon(
-                                tab.icon,
-                                size: 25,
-                                color: _tabSelected(tab.label)
-                                    ? _green
-                                    : _muted,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            // Shrinks a long label ("Universities") to its
-                            // own slot instead of wrapping or overlapping.
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                tab.label,
-                                maxLines: 1,
-                                textAlign: TextAlign.center,
-                                style: _text(
-                                  12,
-                                  color: _tabSelected(tab.label)
-                                      ? _ink
-                                      : _muted,
-                                  weight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+      bottomNavigationBar: SlidingTabBar(
+        keyPrefix: 'admin',
+        selected: _selectedTab,
+        onSelected: _selectTab,
+        tabs: const [
+          (label: 'Home', icon: Icons.home_outlined),
+          (label: 'Reviews', icon: Icons.fact_check_outlined),
+          (label: 'Accounts', icon: Icons.people_outline),
+          (label: 'Universities', icon: Icons.school_outlined),
+          (label: 'Payments', icon: Icons.payments_outlined),
+        ],
       ),
     );
   }
-
-  int _tabIndex(String label) => switch (label) {
-    'Reviews' => 1,
-    'Accounts' => 2,
-    'Universities' => 3,
-    'Payments' => 4,
-    _ => 0,
-  };
-  bool _tabSelected(String label) => _tabIndex(label) == _selectedTab;
 
   Widget _pendingApplications(List<VendorApplication> applications) {
     final pending =

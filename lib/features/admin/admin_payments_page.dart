@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/widgets/sliding_tab_bar.dart';
 import '../orders/models/cart_models.dart';
 import 'vendor_application_repository.dart';
 
@@ -309,23 +310,14 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
         ),
       ),
       const SizedBox(height: 16),
-      SegmentedButton<bool>(
+      SlidingSegmentedControl(
         key: const ValueKey('payments-switch'),
-        showSelectedIcon: false,
+        selected: _payouts ? 1 : 0,
+        onSelected: (index) => setState(() => _payouts = index == 1),
         segments: const [
-          ButtonSegment(
-            value: false,
-            label: Text('Payments'),
-            icon: Icon(Icons.receipt_long_outlined),
-          ),
-          ButtonSegment(
-            value: true,
-            label: Text('Payouts'),
-            icon: Icon(Icons.account_balance_outlined),
-          ),
+          (label: 'Payments', icon: Icons.receipt_long_outlined),
+          (label: 'Payouts', icon: Icons.account_balance_outlined),
         ],
-        selected: {_payouts},
-        onSelectionChanged: (value) => setState(() => _payouts = value.first),
       ),
       const SizedBox(height: 20),
       if (_payouts) const _PayoutsTab() else const _PaymentsTab(),
