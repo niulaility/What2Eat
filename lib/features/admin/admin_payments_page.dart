@@ -3,9 +3,10 @@ import 'package:flutter/material.dart';
 import '../orders/models/cart_models.dart';
 import 'vendor_application_repository.dart';
 
-// Interface design for W2E-94 (payments made by customers). Records follow
-// the payments table; the data below is sample data until the screen is
-// connected to Supabase. Refunds are not shown yet.
+// Interface design for W2E-94 (payments made by customers) and W2E-96
+// (payouts made to vendors). Records follow the payments and payouts
+// tables; the data below is sample data until the screens are connected to
+// Supabase. Refunds are not shown yet.
 
 const _ink = Color(0xFF253729);
 const _green = Color(0xFF344B35);
@@ -20,6 +21,15 @@ enum PaymentDisplayStatus {
   failed('Failed');
 
   const PaymentDisplayStatus(this.label);
+  final String label;
+}
+
+enum PayoutStatus {
+  processing('Processing'),
+  completed('Paid out'),
+  failed('Failed');
+
+  const PayoutStatus(this.label);
   final String label;
 }
 
@@ -45,6 +55,31 @@ class PaymentRecord {
 
   String get searchText =>
       '$orderNumber $customer $vendor ${reference ?? ''}'.toLowerCase();
+}
+
+class PayoutRecord {
+  const PayoutRecord({
+    required this.id,
+    required this.vendor,
+    required this.menu,
+    required this.orderCount,
+    required this.grossCents,
+    required this.feeCents,
+    required this.status,
+    required this.createdAt,
+    this.bankName,
+    this.accountEnding,
+    this.reference,
+    this.note,
+  });
+  final String id, vendor, menu;
+  final int orderCount, grossCents, feeCents;
+  final PayoutStatus status;
+  final DateTime createdAt;
+  final String? bankName, accountEnding, reference, note;
+
+  int get netCents => grossCents - feeCents;
+  String get searchText => '$vendor $menu ${reference ?? ''}'.toLowerCase();
 }
 
 final samplePayments = [
@@ -93,6 +128,58 @@ final samplePayments = [
   ),
 ];
 
+final samplePayouts = [
+  PayoutRecord(
+    id: 'o1',
+    vendor: 'Mama Siti Kitchen',
+    menu: 'Lunch · 21 Dec 2026',
+    orderCount: 18,
+    grossCents: 23400,
+    feeCents: 1170,
+    status: PayoutStatus.processing,
+    createdAt: DateTime(2026, 12, 21, 15, 0),
+    bankName: 'Maybank',
+    accountEnding: '4821',
+  ),
+  PayoutRecord(
+    id: 'o2',
+    vendor: 'Dapur Kak Yah',
+    menu: 'Breakfast · 21 Dec 2026',
+    orderCount: 9,
+    grossCents: 8100,
+    feeCents: 405,
+    status: PayoutStatus.completed,
+    createdAt: DateTime(2026, 12, 21, 11, 0),
+    bankName: 'CIMB Bank',
+    accountEnding: '0937',
+    reference: 'PO-20261221-0009',
+  ),
+  PayoutRecord(
+    id: 'o3',
+    vendor: 'Laksa Demo House',
+    menu: 'Dinner · 20 Dec 2026',
+    orderCount: 12,
+    grossCents: 18000,
+    feeCents: 900,
+    status: PayoutStatus.failed,
+    createdAt: DateTime(2026, 12, 20, 22, 0),
+    note: 'No bank account added by the vendor.',
+  ),
+  PayoutRecord(
+    id: 'o4',
+    vendor: 'Mama Siti Kitchen',
+    menu: 'Lunch · 20 Dec 2026',
+    orderCount: 21,
+    grossCents: 27300,
+    feeCents: 1365,
+    status: PayoutStatus.completed,
+    createdAt: DateTime(2026, 12, 20, 15, 0),
+    bankName: 'Maybank',
+    accountEnding: '4821',
+    reference: 'PO-20261220-0004',
+  ),
+];
+
 int _sum<T>(Iterable<T> items, int Function(T) cents) =>
     items.fold(0, (total, item) => total + cents(item));
 
@@ -112,7 +199,23 @@ int _sum<T>(Iterable<T> items, int Function(T) cents) =>
       ),
     };
 
-/// Home panel: customer payments at a glance, with a link to the list.
+({Color background, Color foreground}) _payoutColors(PayoutStatus s) =>
+    switch (s) {
+      PayoutStatus.completed => (
+        background: const Color(0xFFEEF1E4),
+        foreground: _green,
+      ),
+      PayoutStatus.processing => (
+        background: const Color(0xFFFFF0C0),
+        foreground: const Color(0xFF765D12),
+      ),
+      PayoutStatus.failed => (
+        background: const Color(0xFFFCEAE7),
+        foreground: _red,
+      ),
+    };
+
+/// Home panel: payments and payouts at a glance, with a link to the tab.
 class PaymentsOverviewPanel extends StatelessWidget {
   const PaymentsOverviewPanel({super.key, required this.onOpen});
 
@@ -129,9 +232,15 @@ class PaymentsOverviewPanel extends StatelessWidget {
       samplePayments.where((p) => p.status == PaymentDisplayStatus.pending),
       (p) => p.amountCents,
     );
-    final failed = samplePayments
-        .where((p) => p.status == PaymentDisplayStatus.failed)
-        .length;
+    final processing = _sum(
+      samplePayouts.where((p) => p.status == PayoutStatus.processing),
+      (p) => p.netCents,
+    );
+    final failed =
+        samplePayments
+            .where((p) => p.status == PaymentDisplayStatus.failed)
+            .length +
+        samplePayouts.where((p) => p.status == PayoutStatus.failed).length;
     return Container(
       key: const ValueKey('payments-panel'),
       padding: const EdgeInsets.all(16),
@@ -144,7 +253,7 @@ class PaymentsOverviewPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text(
-            'Customer payments',
+            'Payments and payouts',
             style: TextStyle(
               fontSize: 21,
               fontWeight: FontWeight.w600,
@@ -156,7 +265,8 @@ class PaymentsOverviewPanel extends StatelessWidget {
             tiles: [
               (label: 'Collected', value: formatRm(collected)),
               (label: 'Pending', value: formatRm(pending)),
-              (label: 'Failed', value: '$failed'),
+              (label: 'Payouts processing', value: formatRm(processing)),
+              (label: 'Need attention', value: '$failed'),
             ],
           ),
           const SizedBox(height: 8),
@@ -165,7 +275,7 @@ class PaymentsOverviewPanel extends StatelessWidget {
               key: const ValueKey('open-payments'),
               onPressed: onOpen,
               icon: const Icon(Icons.receipt_long_outlined),
-              label: const Text('View payments'),
+              label: const Text('View payments and payouts'),
             ),
           ),
         ],
@@ -174,25 +284,51 @@ class PaymentsOverviewPanel extends StatelessWidget {
   }
 }
 
-/// Payments made by customers.
+/// Payments made by customers and payouts made to vendors.
 /// Shown in the admin dashboard's Payments tab.
-class AdminPaymentsPage extends StatelessWidget {
+class AdminPaymentsPage extends StatefulWidget {
   const AdminPaymentsPage({super.key});
 
   @override
-  Widget build(BuildContext context) => const Column(
+  State<AdminPaymentsPage> createState() => _AdminPaymentsPageState();
+}
+
+class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
+  bool _payouts = false;
+
+  @override
+  Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text(
-        'Customer payments',
+      const Text(
+        'Payments and payouts',
         style: TextStyle(
           fontSize: 25,
           fontWeight: FontWeight.w600,
           color: _ink,
         ),
       ),
-      SizedBox(height: 20),
-      _PaymentsTab(),
+      const SizedBox(height: 16),
+      SegmentedButton<bool>(
+        key: const ValueKey('payments-switch'),
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(
+            value: false,
+            label: Text('Payments'),
+            icon: Icon(Icons.receipt_long_outlined),
+          ),
+          ButtonSegment(
+            value: true,
+            label: Text('Payouts'),
+            icon: Icon(Icons.account_balance_outlined),
+          ),
+        ],
+        selected: {_payouts},
+        onSelectionChanged: (value) => setState(() => _payouts = value.first),
+      ),
+      const SizedBox(height: 20),
+      if (_payouts) const _PayoutsTab() else const _PaymentsTab(),
     ],
   );
 }
@@ -359,6 +495,73 @@ class _PaymentsTab extends StatelessWidget {
           ('Date', formatApplicationDate(p.createdAt)),
           ('Reference', p.reference ?? '—'),
           if (p.failureReason != null) ('Reason', p.failureReason!),
+        ]),
+      ),
+    );
+  }
+}
+
+class _PayoutsTab extends StatelessWidget {
+  const _PayoutsTab();
+
+  @override
+  Widget build(BuildContext context) {
+    int net(PayoutStatus s) =>
+        _sum(samplePayouts.where((p) => p.status == s), (p) => p.netCents);
+    return _MonitorList<PayoutRecord, PayoutStatus>(
+      listKey: 'payouts',
+      items: samplePayouts,
+      statuses: PayoutStatus.values,
+      statusOf: (p) => p.status,
+      statusLabel: (s) => s.label,
+      searchText: (p) => p.searchText,
+      searchHint: 'Search vendors or menus',
+      summary: [
+        (label: 'Paid out', value: formatRm(net(PayoutStatus.completed))),
+        (label: 'Processing', value: formatRm(net(PayoutStatus.processing))),
+        (
+          // The fee is only kept once the vendor has been paid.
+          label: 'Fees earned',
+          value: formatRm(
+            _sum(
+              samplePayouts.where((p) => p.status == PayoutStatus.completed),
+              (p) => p.feeCents,
+            ),
+          ),
+        ),
+        (
+          label: 'Failed',
+          value:
+              '${samplePayouts.where((p) => p.status == PayoutStatus.failed).length}',
+        ),
+      ],
+      card: (p) => _RecordCard(
+        key: ValueKey('payout-${p.id}'),
+        icon: Icons.storefront_outlined,
+        title: p.vendor,
+        lines: [
+          '${p.menu} · ${p.orderCount} orders',
+          p.bankName == null
+              ? (p.note ?? 'No bank account')
+              : '${p.bankName} ···· ${p.accountEnding}',
+        ],
+        amount: formatRm(p.netCents),
+        status: p.status.label,
+        colors: _payoutColors(p.status),
+        onTap: () => _showDetails(context, p.vendor, [
+          ('Status', p.status.label),
+          ('Menu', p.menu),
+          ('Orders', '${p.orderCount}'),
+          ('Order total', formatRm(p.grossCents)),
+          ('Platform fee', '− ${formatRm(p.feeCents)}'),
+          ('Amount to vendor', formatRm(p.netCents)),
+          (
+            'Bank account',
+            p.bankName == null ? '—' : '${p.bankName} ···· ${p.accountEnding}',
+          ),
+          ('Reference', p.reference ?? '—'),
+          ('Created', formatApplicationDate(p.createdAt)),
+          if (p.note != null) ('Note', p.note!),
         ]),
       ),
     );

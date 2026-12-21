@@ -265,7 +265,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(open);
     await tester.pumpAndSettle();
-    expect(find.text('Customer payments'), findsOneWidget);
+    expect(find.text('Payments and payouts'), findsWidgets);
     expect(find.byKey(const ValueKey('payment-p1')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('admin-tab-Home')));
     await tester.pumpAndSettle();
