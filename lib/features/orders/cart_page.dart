@@ -6,6 +6,7 @@ import '../student/theme/what2eat_theme.dart';
 import '../student/widgets/menu_food_image.dart';
 import 'cart_store.dart';
 import 'checkout_page.dart';
+import 'data/cart_repository.dart';
 import 'models/cart_models.dart';
 import 'widgets/order_widgets.dart';
 import 'widgets/quantity_stepper.dart';
@@ -27,6 +28,7 @@ class _CartPageState extends State<CartPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(_refresh());
     final closesAt = _store.cartFor(widget.menuId)?.window.orderClosingAt;
     if (closesAt != null) {
       final remaining = closesAt.difference(DateTime.now());
@@ -36,6 +38,29 @@ class _CartPageState extends State<CartPage> {
           if (mounted) setState(() {});
         },
       );
+    }
+  }
+
+  /// Reloads the saved items, quantities and prices from the database.
+  Future<void> _refresh() async {
+    final cart = _store.cartFor(widget.menuId);
+    if (cart == null) return;
+    try {
+      await _store.load(
+        vendor: cart.vendor,
+        window: cart.window,
+        deliveryTimeRange: cart.deliveryTimeRange,
+      );
+    } on CartFailure catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(error.message),
+          ),
+        );
     }
   }
 
@@ -91,7 +116,8 @@ class _CartPageState extends State<CartPage> {
                         for (final line in cart.lines) ...[
                           _CartLineTile(
                             line: line,
-                            enabled: isOpen,
+                            // Quantity adjustment is not enabled yet.
+                            enabled: false,
                             onChanged: (quantity) => _store.setQuantity(
                               cart.menuId,
                               line.id,
@@ -116,7 +142,8 @@ class _CartPageState extends State<CartPage> {
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
                           key: const ValueKey('cart-add-more'),
-                          onTap: () => Navigator.of(context).pop(),
+                          // Not enabled yet.
+                          onTap: null,
                           child: const Padding(
                             padding: EdgeInsets.symmetric(vertical: 14),
                             child: Row(
