@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../shared/widgets/dashboard_backdrop.dart';
-import 'vendor_order_slips.dart';
+import 'vendor_order_slips.dart' show vendorOrderMoney;
 import 'vendor_orders_repository.dart';
 import 'vendor_ui.dart';
 
@@ -42,13 +42,23 @@ class VendorOrderRow extends StatelessWidget {
     key: ValueKey('vendor-order-${order.id}'),
     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
     onTap: onTap,
-    title: Text(order.number, style: vendorText(16, weight: FontWeight.w600)),
+    title: Text(
+      order.number,
+      style: vendorText(
+        16,
+        weight: FontWeight.w600,
+        color: order.cancelled ? VendorColors.muted : VendorColors.ink,
+      ),
+    ),
     subtitle: Text(
       '${vendorDateTime(order.cancelledAt ?? order.placedAt)} · '
       '${vendorOrderMoney(order.total)}',
       style: vendorText(13, color: VendorColors.muted),
     ),
-    trailing: const Icon(Icons.chevron_right),
+    trailing: Icon(
+      Icons.chevron_right,
+      color: order.cancelled ? VendorColors.muted : null,
+    ),
   );
 }
 
@@ -81,9 +91,8 @@ class VendorOrdersPage extends StatefulWidget {
 }
 
 class _VendorOrdersPageState extends State<VendorOrdersPage> {
-  late Future<List<VendorReceivedOrder>> _orders;
+  late Future<(List<VendorReceivedOrder>, List<VendorReceivedOrder>)> _orders;
   late final void Function() _stopWatching;
-  bool _working = false;
 
   @override
   void initState() {
@@ -102,143 +111,146 @@ class _VendorOrdersPageState extends State<VendorOrdersPage> {
     super.dispose();
   }
 
-  Future<List<VendorReceivedOrder>> _loadOrders() =>
-      widget.repository.orders(menuId: widget.menu?.id);
+  Future<(List<VendorReceivedOrder>, List<VendorReceivedOrder>)>
+  _loadOrders() => (
+    widget.repository.orders(menuId: widget.menu?.id),
+    widget.repository.orders(menuId: widget.menu?.id, cancelled: true),
+  ).wait;
 
-  void _refreshOrders() {
-    if (mounted) setState(() => _orders = _loadOrders());
+  Future<void> _refreshOrders() async {
+    if (!mounted) return;
+    final orders = _loadOrders();
+    setState(() => _orders = orders);
+    await orders.then<void>((_) {}, onError: (Object _, StackTrace _) {});
   }
 
-  Future<void> _openKitchenReport({required bool slips}) async {
-    final menu = widget.menu;
-    if (menu == null || _working) return;
-    setState(() => _working = true);
-    try {
-      final orders = await widget.repository.orders(menuId: menu.id);
-      if (!mounted) return;
-      if (orders.isEmpty) {
-        _message('This menu has no confirmed orders.');
-        return;
-      }
-      if (slips) {
-        final bytes = await buildVendorOrderSlips(
-          orders.reversed.toList(),
-          preview: widget.repository.isPreview,
-        );
-        if (!mounted) return;
-        final date = menu.date.toIso8601String().split('T').first;
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) => VendorOrderSlipsPage(
-              bytes: bytes,
-              fileName:
-                  'what2eat-${widget.repository.isPreview ? 'sample-' : ''}order-slips-$date-${menu.session}.pdf',
-            ),
-          ),
-        );
-      } else {
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) => _PreparationPage(menu: menu, orders: orders),
-          ),
-        );
-      }
-    } on VendorOrdersFailure catch (failure) {
-      if (mounted) _message(failure.message);
-    } catch (_) {
-      if (mounted) _message('Could not prepare the order slips. Try again.');
-    } finally {
-      if (mounted) setState(() => _working = false);
-    }
-  }
-
-  void _message(String message) =>
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
-
-  Widget _actions() => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      OutlinedButton.icon(
-        onPressed: _working || widget.repository.isPreview
-            ? null
-            : () => _openKitchenReport(slips: false),
-        icon: const Icon(Icons.checklist),
-        label: const Text('Preparation summary'),
-      ),
-      OutlinedButton.icon(
-        onPressed: _working || widget.repository.isPreview
-            ? null
-            : () => _openKitchenReport(slips: true),
-        icon: const Icon(Icons.print_outlined),
-        label: const Text('Order slips'),
-      ),
-    ],
+  Widget _orderRow(VendorReceivedOrder order) => VendorOrderRow(
+    order: order,
+    onTap: () => openVendorOrder(
+      context,
+      widget.repository,
+      order.id,
+      initialOrder: order,
+    ),
   );
 
   @override
   Widget build(BuildContext context) {
     final menu = widget.menu;
-    final body = FutureBuilder<List<VendorReceivedOrder>>(
-      future: _orders,
-      builder: (context, snapshot) {
-        final orders = snapshot.data ?? const <VendorReceivedOrder>[];
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (menu == null) const VendorSectionTitle('Orders'),
-            if (widget.repository.isPreview) const VendorOrderPreviewBanner(),
-            if (snapshot.connectionState != ConnectionState.done)
-              const Center(child: CircularProgressIndicator())
-            else if (snapshot.hasError)
-              TextButton(
-                onPressed: _refreshOrders,
-                child: const Text('Could not load orders. Retry'),
-              )
-            else if (orders.isEmpty)
-              const VendorPanel(child: Text('No received orders yet'))
-            else if (menu == null)
-              ..._menuCards(orders)
-            else ...[
-              Text(
-                'Total orders · ${orders.length}',
-                style: vendorText(16, weight: FontWeight.w600),
-              ),
-              const SizedBox(height: 12),
-              _actions(),
-              if (_working) const LinearProgressIndicator(),
-              const SizedBox(height: 12),
-              for (final order in orders)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: VendorPanel(
-                    padding: EdgeInsets.zero,
-                    child: VendorOrderRow(
-                      order: order,
-                      onTap: () => openVendorOrder(
-                        context,
-                        widget.repository,
-                        order.id,
-                        initialOrder: order,
-                      ),
+    final body =
+        FutureBuilder<(List<VendorReceivedOrder>, List<VendorReceivedOrder>)>(
+          future: _orders,
+          builder: (context, snapshot) {
+            final (confirmed, cancelled) =
+                snapshot.data ??
+                (const <VendorReceivedOrder>[], const <VendorReceivedOrder>[]);
+            return RefreshIndicator(
+              onRefresh: _refreshOrders,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (menu == null) const VendorSectionTitle('Orders'),
+                  if (widget.repository.isPreview)
+                    const VendorOrderPreviewBanner(),
+                  if (snapshot.connectionState != ConnectionState.done &&
+                      !snapshot.hasData)
+                    const Center(child: CircularProgressIndicator())
+                  else if (snapshot.hasError)
+                    TextButton(
+                      onPressed: _refreshOrders,
+                      child: const Text('Could not load orders. Retry'),
+                    )
+                  else if (menu == null) ...[
+                    if (confirmed.isEmpty && cancelled.isEmpty)
+                      const VendorPanel(child: Text('No received orders yet'))
+                    else
+                      ..._menuCards(confirmed, cancelled),
+                  ] else ...[
+                    Text(
+                      'Total orders · ${confirmed.length}',
+                      style: vendorText(16, weight: FontWeight.w600),
                     ),
-                  ),
-                ),
-            ],
-          ],
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: null,
+                          icon: const Icon(Icons.checklist),
+                          label: const Text('Preparation summary'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: null,
+                          icon: const Icon(Icons.print_outlined),
+                          label: const Text('Order slips'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (confirmed.isEmpty)
+                      const VendorPanel(child: Text('No confirmed orders')),
+                    for (final order in confirmed)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: VendorPanel(
+                          padding: EdgeInsets.zero,
+                          child: _orderRow(order),
+                        ),
+                      ),
+                    if (cancelled.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Material(
+                        color: VendorColors.sage,
+                        borderRadius: BorderRadius.circular(20),
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                              child: Text(
+                                'Cancelled orders · ${cancelled.length}',
+                                style: vendorText(
+                                  16,
+                                  weight: FontWeight.w600,
+                                  color: VendorColors.muted,
+                                ),
+                              ),
+                            ),
+                            for (final order in cancelled) _orderRow(order),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            );
+          },
         );
-      },
-    );
     return menu == null
         ? body
         : VendorOrderScaffold(title: vendorOrderMenuLabel(menu), body: body);
   }
 
-  List<Widget> _menuCards(List<VendorReceivedOrder> orders) {
+  List<Widget> _menuCards(
+    List<VendorReceivedOrder> confirmed,
+    List<VendorReceivedOrder> cancelled,
+  ) {
     final totals = <VendorOrderMenu, int>{};
-    for (final order in orders) {
+    for (final order in confirmed) {
       totals.update(order.menu, (count) => count + 1, ifAbsent: () => 1);
+    }
+    final cancelledTotals = <VendorOrderMenu, int>{};
+    for (final order in cancelled) {
+      totals.putIfAbsent(order.menu, () => 0);
+      cancelledTotals.update(
+        order.menu,
+        (count) => count + 1,
+        ifAbsent: () => 1,
+      );
     }
     return [
       for (final entry in totals.entries)
@@ -257,7 +269,8 @@ class _VendorOrdersPageState extends State<VendorOrdersPage> {
                 style: vendorText(18, weight: FontWeight.w600),
               ),
               subtitle: Text(
-                'Total orders · ${entry.value}',
+                'Total orders · ${entry.value}'
+                '${cancelledTotals.containsKey(entry.key) ? ' · ${cancelledTotals[entry.key]} cancelled' : ''}',
                 style: vendorText(14, color: VendorColors.muted),
               ),
               trailing: const Icon(Icons.chevron_right),
@@ -440,59 +453,4 @@ Map<VendorPreparationFood, VendorPreparationLine> vendorPreparationTotals(
     }
   }
   return totals;
-}
-
-class _PreparationPage extends StatelessWidget {
-  const _PreparationPage({required this.menu, required this.orders});
-  final VendorOrderMenu menu;
-  final List<VendorReceivedOrder> orders;
-
-  @override
-  Widget build(BuildContext context) {
-    final totals = vendorPreparationTotals(orders);
-    final foods = totals.keys.toList()
-      ..sort((a, b) => a.name.compareTo(b.name));
-    return VendorOrderScaffold(
-      title: 'Preparation summary',
-      body: ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: foods.length + 1,
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: Text(
-                '${vendorOrderMenuLabel(menu)}\n${orders.length} confirmed orders',
-                style: vendorText(16, weight: FontWeight.w600),
-              ),
-            );
-          }
-          final food = foods[index - 1];
-          final total = totals[food]!;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: VendorPanel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '${total.quantity} × ${food.name}',
-                    style: vendorText(18, weight: FontWeight.w600),
-                  ),
-                  for (final option in total.options.entries)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        '${option.value} × ${option.key.group} · ${option.key.name}',
-                        style: vendorText(14, color: VendorColors.muted),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
 }
