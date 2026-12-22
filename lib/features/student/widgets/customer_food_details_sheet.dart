@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../orders/data/cart_repository.dart';
@@ -138,13 +139,17 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
       });
       try {
         await save(selection);
-      } catch (error) {
+      } catch (error, stack) {
+        if (error is! CartFailure) {
+          debugPrint('Add to cart failed: $error\n$stack');
+        }
         if (!mounted) return;
         setState(() {
           _adding = false;
           _addError = error is CartFailure
               ? error.message
-              : 'Could not add this item to your cart. Please try again.';
+              : 'Could not add this item to your cart. Please try again.'
+                    '${kDebugMode ? '\n[$error]' : ''}';
         });
         return;
       }
