@@ -6,6 +6,7 @@ import '../student/theme/what2eat_theme.dart';
 import '../student/widgets/menu_food_image.dart';
 import 'cart_store.dart';
 import 'checkout_page.dart';
+import 'data/cart_repository.dart';
 import 'models/cart_models.dart';
 import 'widgets/order_widgets.dart';
 import 'widgets/quantity_stepper.dart';
@@ -23,10 +24,12 @@ class CartPage extends StatefulWidget {
 class _CartPageState extends State<CartPage> {
   late final _store = widget.store ?? CartStore.instance;
   Timer? _closing;
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
+    unawaited(_refresh());
     final closesAt = _store.cartFor(widget.menuId)?.window.orderClosingAt;
     if (closesAt != null) {
       final remaining = closesAt.difference(DateTime.now());
@@ -36,6 +39,52 @@ class _CartPageState extends State<CartPage> {
           if (mounted) setState(() {});
         },
       );
+    }
+  }
+
+  /// Reloads the saved items, quantities and prices from the database.
+  Future<void> _refresh() async {
+    final cart = _store.cartFor(widget.menuId);
+    if (cart == null) return;
+    try {
+      await _store.load(
+        vendor: cart.vendor,
+        window: cart.window,
+        deliveryTimeRange: cart.deliveryTimeRange,
+      );
+    } on CartFailure catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(error.message),
+          ),
+        );
+    }
+  }
+
+  /// Saves a cart change to the database. Changes run one at a time so
+  /// quick taps can't overwrite each other; errors are shown as a message.
+  Future<void> _save(Future<void> Function() change) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await change();
+    } on CartFailure catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text(error.message),
+            ),
+          );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -91,11 +140,13 @@ class _CartPageState extends State<CartPage> {
                         for (final line in cart.lines) ...[
                           _CartLineTile(
                             line: line,
-                            enabled: isOpen,
-                            onChanged: (quantity) => _store.setQuantity(
-                              cart.menuId,
-                              line.id,
-                              quantity,
+                            enabled: isOpen && !_saving,
+                            onChanged: (quantity) => _save(
+                              () => _store.setQuantity(
+                                cart.menuId,
+                                line.id,
+                                quantity,
+                              ),
                             ),
                           ),
                           if (line != cart.lines.last)
@@ -198,7 +249,7 @@ class _CartPageState extends State<CartPage> {
         ],
       ),
     );
-    if (clear == true) _store.clear(cart.menuId);
+    if (clear == true) await _save(() => _store.clear(cart.menuId));
   }
 }
 

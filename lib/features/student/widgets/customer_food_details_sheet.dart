@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../orders/data/cart_repository.dart';
 import '../../orders/models/cart_models.dart';
 import '../../orders/widgets/quantity_stepper.dart';
 import '../data/customer_menu_repository.dart';
@@ -25,9 +27,15 @@ class CustomerFoodDetailsSheet extends StatefulWidget {
     required this.menuId,
     required this.foodId,
     required this.repository,
+    this.onAddToCart,
   });
   final String vendorId, menuId, foodId;
   final CustomerMenuRepository repository;
+
+  /// Saves the selection to the cart. The sheet closes with the selection
+  /// once it succeeds, or stays open and shows the error if it throws
+  /// a [CartFailure].
+  final Future<void> Function(FoodCartSelection selection)? onAddToCart;
 
   @override
   State<CustomerFoodDetailsSheet> createState() =>
@@ -38,6 +46,8 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
   MenuItem? _food;
   String? _error;
   bool _loading = true;
+  bool _adding = false;
+  String? _addError;
   int _quantity = 1;
   final _choices = <String, Set<String>>{};
 
@@ -100,9 +110,9 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
     (group) => (_choices[group.id]?.length ?? 0) >= _minimum(group),
   );
 
-  bool get _canAdd => _food!.isAvailable && _complete;
+  bool get _canAdd => _food!.isAvailable && _complete && !_adding;
 
-  void _addToCart() {
+  Future<void> _addToCart() async {
     final food = _food!;
     final options = [
       for (final group in food.customizationGroups)
@@ -116,9 +126,35 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
               priceDelta: option.priceDelta,
             ),
     ];
-    Navigator.of(context).pop(
-      FoodCartSelection(item: food, options: options, quantity: _quantity),
+    final selection = FoodCartSelection(
+      item: food,
+      options: options,
+      quantity: _quantity,
     );
+    final save = widget.onAddToCart;
+    if (save != null) {
+      setState(() {
+        _adding = true;
+        _addError = null;
+      });
+      try {
+        await save(selection);
+      } catch (error, stack) {
+        if (error is! CartFailure) {
+          debugPrint('Add to cart failed: $error\n$stack');
+        }
+        if (!mounted) return;
+        setState(() {
+          _adding = false;
+          _addError = error is CartFailure
+              ? error.message
+              : 'Could not add this item to your cart. Please try again.'
+                    '${kDebugMode ? '\n[$error]' : ''}';
+        });
+        return;
+      }
+    }
+    if (mounted) Navigator.of(context).pop(selection);
   }
 
   void _choose(CustomizationGroup group, CustomizationOption option) {
@@ -201,47 +237,46 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (_addError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.error_outline,
+                            size: 18,
+                            color: Color(0xFFB3261E),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _addError!,
+                              key: const ValueKey('food-add-error'),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF8C1D18),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${formatRm(_priceCents)} each',
-                              style: const TextStyle(
-                                color: What2EatTheme.mutedText,
-                              ),
-                            ),
-                            Text(
-                              _food!.isAvailable
-                                  ? (_complete
-                                        ? 'Choices complete'
-                                        : 'Choose required options')
-                                  : 'Sold out',
-                              style: const TextStyle(
-                                color: What2EatTheme.darkGreenText,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      QuantityStepper(
-                        key: const ValueKey('food-quantity'),
-                        quantity: _quantity,
-                        onDecrease: _food!.isAvailable && _quantity > 1
-                            ? () => setState(() => _quantity--)
-                            : null,
-                        onIncrease:
-                            _food!.isAvailable && _quantity < _maxQuantity
-                            ? () => setState(() => _quantity++)
-                            : null,
-                      ),
-                    ],
+                children: [
+                  QuantityStepper(
+                    key: const ValueKey('food-quantity'),
+                    quantity: _quantity,
+                    onDecrease:
+                        _food!.isAvailable && !_adding && _quantity > 1
+                        ? () => setState(() => _quantity--)
+                        : null,
+                    onIncrease:
+                        _food!.isAvailable && !_adding && _quantity < _maxQuantity
+                        ? () => setState(() => _quantity++)
+                        : null,
                   ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
+                  const SizedBox(width: 12),
+                  Expanded(
                     child: FilledButton(
                       key: const ValueKey('food-add-to-cart'),
                       onPressed: _canAdd ? _addToCart : null,
@@ -254,7 +289,16 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
                           borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                      child: Row(
+                      child: _adding
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: What2EatTheme.forestGreen,
+                              ),
+                            )
+                          : Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           const Icon(Icons.add_shopping_cart_rounded, size: 20),
@@ -274,6 +318,8 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
                       ),
                     ),
                   ),
+                ],
+              ),
                 ],
               ),
             ),
@@ -350,34 +396,6 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
             ),
           ),
         const SizedBox(height: 20),
-        if (food.customizationGroups.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: What2EatTheme.border),
-            ),
-            child: const Row(
-              children: [
-                Icon(
-                  Icons.check_circle_outline,
-                  color: What2EatTheme.oliveAccent,
-                  size: 20,
-                ),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Prepared as standard. No customization needed.',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: What2EatTheme.mutedText,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
         for (final group in food.customizationGroups) _group(group),
       ],
     );

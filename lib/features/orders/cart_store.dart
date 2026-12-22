@@ -3,72 +3,94 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../student/models/customer_discovery_models.dart';
+import 'data/cart_repository.dart';
 import 'models/cart_models.dart';
 
-/// In-memory carts, one per menu. Interface-only for now: nothing is saved
-/// to the database, so carts are cleared when the app restarts.
+/// The customer's carts, one per menu, saved in the database
+/// (`carts` / `cart_items` / `cart_item_options`). Keeps the last loaded copy
+/// of each cart so screens can rebuild without waiting.
 class CartStore extends ChangeNotifier {
-  CartStore._();
-  static final CartStore instance = CartStore._();
+  CartStore(this._repository);
+  static final CartStore instance = CartStore(CartRepository());
 
   static const maxQuantity = 99;
 
+  final CartRepository _repository;
   final Map<String, MenuCart> _carts = {};
-  int _nextLineId = 0;
 
   MenuCart? cartFor(String menuId) => _carts[menuId];
 
-  /// Adds a food to the cart for [window]'s menu, creating the cart if needed.
-  /// Identical food + options are merged into the existing line.
-  void add({
+  /// Loads the saved cart for [window]'s menu from the database.
+  Future<MenuCart?> load({
+    required VendorProfile vendor,
+    required MenuSessionWindow window,
+    required String deliveryTimeRange,
+  }) async {
+    final lines = await _repository.loadLines(
+      menuId: window.menuId,
+      vendorId: vendor.id,
+    );
+    if (lines.isEmpty) {
+      _carts.remove(window.menuId);
+    } else {
+      _carts[window.menuId] = MenuCart(
+        vendor: vendor,
+        window: window,
+        deliveryTimeRange: deliveryTimeRange,
+      )..lines.addAll(lines);
+    }
+    notifyListeners();
+    return _carts[window.menuId];
+  }
+
+  /// Saves the food to the database cart for [window]'s menu, then reloads it.
+  /// Throws [CartFailure] with a customer-facing message.
+  Future<void> add({
     required VendorProfile vendor,
     required MenuSessionWindow window,
     required String deliveryTimeRange,
     required MenuItem item,
     required List<CartLineOption> options,
     required int quantity,
-  }) {
-    final cart = _carts.putIfAbsent(
-      window.menuId,
-      () => MenuCart(
+  }) async {
+    await _repository.addItem(
+      menuId: window.menuId,
+      foodItemId: item.id,
+      optionIds: [for (final option in options) option.optionId],
+      quantity: quantity,
+    );
+    // The item is saved; a failed refresh shouldn't report it as not added.
+    try {
+      await load(
         vendor: vendor,
         window: window,
         deliveryTimeRange: deliveryTimeRange,
-      ),
-    );
-    final line = CartLine(
-      id: 'line-${_nextLineId++}',
-      item: item,
-      options: options,
-      quantity: quantity,
-    );
-    final existing = cart.lines
-        .where((l) => l.signature == line.signature)
-        .firstOrNull;
-    if (existing != null) {
-      existing.quantity = min(existing.quantity + quantity, maxQuantity);
-    } else {
-      cart.lines.add(line);
+      );
+    } on CartFailure {
+      // The cart bar refreshes the next time the menu loads.
     }
-    notifyListeners();
   }
 
-  void setQuantity(String menuId, String lineId, int quantity) {
+  /// Updates a line's quantity in the database; 0 removes the line.
+  Future<void> setQuantity(String menuId, String lineId, int quantity) async {
     final cart = _carts[menuId];
-    final line = cart?.lines.where((l) => l.id == lineId).firstOrNull;
-    if (cart == null || line == null) return;
-    if (quantity <= 0) {
-      cart.lines.remove(line);
-    } else {
-      line.quantity = min(quantity, maxQuantity);
-    }
-    if (cart.isEmpty) _carts.remove(menuId);
-    notifyListeners();
+    if (cart == null) return;
+    await _repository.setQuantity(lineId, min(quantity, maxQuantity));
+    await _reload(cart);
   }
 
-  void remove(String menuId, String lineId) => setQuantity(menuId, lineId, 0);
+  Future<void> remove(String menuId, String lineId) =>
+      setQuantity(menuId, lineId, 0);
 
-  void clear(String menuId) {
+  /// Deletes the whole cart for [menuId] from the database.
+  Future<void> clear(String menuId) async {
+    await _repository.clear(menuId);
     if (_carts.remove(menuId) != null) notifyListeners();
   }
+
+  Future<void> _reload(MenuCart cart) => load(
+    vendor: cart.vendor,
+    window: cart.window,
+    deliveryTimeRange: cart.deliveryTimeRange,
+  );
 }
