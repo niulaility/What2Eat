@@ -85,8 +85,7 @@ class CheckoutDetails {
   final String? deliveryNote;
 }
 
-/// A placed order waiting for payment ('pending_payment').
-/// Interface-only for now: created locally, not stored.
+/// A placed order, as saved in the database by place_order().
 class PlacedOrder {
   const PlacedOrder({
     required this.id,

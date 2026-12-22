@@ -6,6 +6,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../student/theme/what2eat_theme.dart';
 import 'data/order_repository.dart';
 import 'models/cart_models.dart';
+import 'order_confirmation_page.dart';
+import 'order_navigation.dart';
 import 'widgets/order_widgets.dart';
 
 /// Select a payment method and pay for a 'pending_payment' order on
@@ -25,6 +27,15 @@ class _PaymentPageState extends State<PaymentPage>
 
   /// The Xendit payment page opened most recently, if any.
   PaymentLink? _link;
+
+  /// Checking every few seconds for Xendit's confirmation after the
+  /// customer comes back from the payment page.
+  Timer? _waitTimer;
+  int _waitChecks = 0;
+  static const _waitInterval = Duration(seconds: 3);
+  static const _maxWaitChecks = 20; // about a minute
+  bool get _waiting => _waitTimer != null;
+  bool _confirmationShown = false;
 
   PaymentMethodOption? _method;
   bool _paying = false;
@@ -53,12 +64,59 @@ class _PaymentPageState extends State<PaymentPage>
     _fetch();
   }
 
-  /// Back from the Xendit page: read the order again to see if it was paid.
+  /// Back from the Xendit page: wait for the payment to be confirmed.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _link != null && !_loading) {
-      _load();
+    if (state == AppLifecycleState.resumed && _link != null) {
+      _startWaiting();
     }
+  }
+
+  /// Xendit tells the server (xendit-callback), not the app, so the order
+  /// is read again every few seconds until it is confirmed, the payment
+  /// fails, or about a minute has passed.
+  void _startWaiting() {
+    _waitTimer?.cancel();
+    _waitChecks = 0;
+    setState(() {
+      _error = null;
+      _waitTimer = Timer.periodic(_waitInterval, (_) => _checkPayment());
+    });
+    _checkPayment();
+  }
+
+  void _stopWaiting() {
+    _waitTimer?.cancel();
+    _waitTimer = null;
+  }
+
+  Future<void> _checkPayment() async {
+    if (!mounted || _loading) return;
+    _waitChecks++;
+    await _fetch();
+    if (!mounted || !_waiting) return;
+    if (_waitChecks >= _maxWaitChecks) {
+      setState(() {
+        _stopWaiting();
+        _error = 'We have not received your payment yet. If you paid, it '
+            'can take a moment: pull down to check again. Otherwise tap '
+            'Open payment page to finish paying.';
+      });
+    }
+  }
+
+  /// The order is paid: show the confirmation with the saved details.
+  Future<void> _showConfirmation() async {
+    if (_confirmationShown) return;
+    _confirmationShown = true;
+    _stopWaiting();
+    _ticker?.cancel();
+    await Navigator.of(context).pushAndRemoveUntil<void>(
+      MaterialPageRoute(
+        builder: (_) => OrderConfirmationPage(placed: widget.order),
+      ),
+      isOrderMenuRoute,
+    );
   }
 
   /// Pull to refresh: reads the order again.
@@ -79,10 +137,21 @@ class _PaymentPageState extends State<PaymentPage>
       setState(() {
         _state = state;
         _loading = false;
+        _loadError = null;
         // Pre-select the method the customer chose last time.
         _method ??= state.lastMethod;
         _remaining = _timeLeft();
+        if (!state.isPendingPayment) {
+          _stopWaiting();
+        } else if (_link != null && state.lastPaymentStatus == 'failed') {
+          // The Xendit link expired or was cancelled without payment.
+          _stopWaiting();
+          _link = null;
+          _error = 'Your payment was not completed. Please try again or '
+              'choose another payment method.';
+        }
       });
+      if (state.isConfirmed) unawaited(_showConfirmation());
     } on OrderFailure catch (failure) {
       if (!mounted) return;
       setState(() {
@@ -95,6 +164,7 @@ class _PaymentPageState extends State<PaymentPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _stopWaiting();
     _ticker?.cancel();
     super.dispose();
   }
@@ -138,6 +208,7 @@ class _PaymentPageState extends State<PaymentPage>
       return;
     }
     if (_paying || _loading || _loadError != null || _expired) return;
+    _stopWaiting();
     setState(() {
       _paying = true;
       _error = null;
@@ -238,7 +309,10 @@ class _PaymentPageState extends State<PaymentPage>
             if (_loadError != null)
               _ErrorBox(message: _loadError!, onRetry: _load)
             else if (_expired)
-              _ClosedNotice(status: _status)
+              _ClosedNotice(
+                status: _status,
+                refunding: _state?.isRefunding ?? false,
+              )
             else ...[
               OrderSectionCard(
                 title: 'Payment method',
@@ -271,7 +345,9 @@ class _PaymentPageState extends State<PaymentPage>
                   },
                 ),
               ),
-              if (_link != null && _error == null)
+              if (_waiting)
+                const _WaitingNotice()
+              else if (_link != null && _error == null)
                 const _PaymentStartedNotice(),
               if (_error != null) _ErrorBox(message: _error!),
             ],
@@ -478,14 +554,23 @@ class _PaymentMethodTile extends StatelessWidget {
 
 /// Shown instead of the payment methods once the order can't be paid.
 class _ClosedNotice extends StatelessWidget {
-  const _ClosedNotice({required this.status});
+  const _ClosedNotice({required this.status, this.refunding = false});
 
   /// `orders.status`.
   final String status;
 
+  /// Paid too late (the order expired or the menu closed first).
+  final bool refunding;
+
   @override
   Widget build(BuildContext context) {
     final (icon, text) = switch (status) {
+      _ when refunding => (
+        Icons.currency_exchange,
+        'Your payment arrived after this order could no longer be accepted, '
+            'so it was not sent to the vendor. A full refund is being '
+            'processed.',
+      ),
       'confirmed' => (
         Icons.check_circle_outline,
         'This order has already been paid and sent to the vendor.',
@@ -517,6 +602,43 @@ class _ClosedNotice extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Shown while waiting for Xendit to confirm the payment.
+class _WaitingNotice extends StatelessWidget {
+  const _WaitingNotice();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 14),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: What2EatTheme.softSurfaceAlt,
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: const Row(
+      children: [
+        SizedBox.square(
+          dimension: 20,
+          child: CircularProgressIndicator(
+            strokeWidth: 2.5,
+            color: What2EatTheme.forestGreen,
+          ),
+        ),
+        SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            'Checking your payment… This usually takes a few seconds.',
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.4,
+              color: What2EatTheme.mutedText,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Shown after Xendit's page has been opened, until the order is paid.

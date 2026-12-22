@@ -1,13 +1,97 @@
 import 'package:flutter/material.dart';
 
 import '../student/theme/what2eat_theme.dart';
+import 'data/order_repository.dart';
 import 'models/cart_models.dart';
 import 'widgets/order_widgets.dart';
 
-/// Shown after a successful payment: the order is 'confirmed'.
-class OrderConfirmationPage extends StatelessWidget {
-  const OrderConfirmationPage({super.key, required this.confirmed});
+/// Shown once the payment is confirmed (the order is 'confirmed'). Every
+/// detail is read from the database: order number, delivery details, the
+/// items bought, the amount paid and the payment's method and time.
+class OrderConfirmationPage extends StatefulWidget {
+  const OrderConfirmationPage({super.key, required this.placed});
+
+  /// The order that was paid; its vendor and meal session head the page.
+  final PlacedOrder placed;
+
+  @override
+  State<OrderConfirmationPage> createState() => _OrderConfirmationPageState();
+}
+
+class _OrderConfirmationPageState extends State<OrderConfirmationPage> {
+  final _orders = OrderRepository();
+  ConfirmedOrder? _confirmed;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final confirmed = await _orders.loadConfirmedOrder(widget.placed);
+      if (!mounted) return;
+      setState(() {
+        _confirmed = confirmed;
+        _error = null;
+      });
+    } on OrderFailure catch (failure) {
+      if (!mounted) return;
+      setState(() => _error = failure.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final confirmed = _confirmed;
+    if (confirmed == null) {
+      return Scaffold(
+        backgroundColor: What2EatTheme.creamBackground,
+        appBar: AppBar(
+          backgroundColor: What2EatTheme.creamBackground,
+          foregroundColor: What2EatTheme.darkGreenText,
+          title: const Text('Order confirmed'),
+        ),
+        body: Center(
+          child: _error == null
+              ? const CircularProgressIndicator(color: What2EatTheme.forestGreen)
+              : Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: What2EatTheme.mutedText),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: () {
+                          setState(() => _error = null);
+                          _load();
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: What2EatTheme.forestGreen,
+                        ),
+                        child: const Text('Try again'),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+      );
+    }
+    return _ConfirmationView(confirmed: confirmed, onRefresh: _load);
+  }
+}
+
+class _ConfirmationView extends StatelessWidget {
+  const _ConfirmationView({required this.confirmed, required this.onRefresh});
   final ConfirmedOrder confirmed;
+  final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -27,8 +111,12 @@ class OrderConfirmationPage extends StatelessWidget {
           ),
         ],
       ),
-      body: ListView(
+      body: RefreshIndicator(
+        color: What2EatTheme.forestGreen,
+        onRefresh: onRefresh,
+        child: ListView(
         key: const ValueKey('order-confirmation-content'),
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           _SuccessHeader(order: order),
@@ -95,6 +183,7 @@ class OrderConfirmationPage extends StatelessWidget {
           _CancellationNotice(closingAt: order.window.orderClosingAt),
         ],
       ),
+      ),
       bottomNavigationBar: Container(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         decoration: const BoxDecoration(
@@ -156,13 +245,13 @@ class _SuccessHeader extends StatelessWidget {
         Container(
           padding: const EdgeInsets.all(18),
           decoration: const BoxDecoration(
-            color: What2EatTheme.goldenYellow,
+            color: Color(0xFFCDE5C4), // light green
             shape: BoxShape.circle,
           ),
           child: const Icon(
             Icons.check_rounded,
             size: 48,
-            color: What2EatTheme.darkGreenText,
+            color: What2EatTheme.forestGreen,
           ),
         ),
         const SizedBox(height: 16),
