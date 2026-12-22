@@ -40,6 +40,24 @@ class OrderPaymentState {
   }
 }
 
+/// A Xendit payment page created for one payment attempt.
+class PaymentLink {
+  const PaymentLink({
+    required this.paymentId,
+    required this.url,
+    required this.method,
+    this.expiresAt,
+  });
+
+  /// The `payments` row id.
+  final String paymentId;
+  final Uri url;
+  final PaymentMethodOption method;
+  final DateTime? expiresAt;
+
+  bool isUsableAt(DateTime now) => expiresAt == null || now.isBefore(expiresAt!);
+}
+
 /// Reads the customer's orders and payments. Row-level security limits every
 /// query to the signed-in customer's own orders.
 class OrderRepository {
@@ -50,6 +68,52 @@ class OrderRepository {
   SupabaseClient get _db => client ?? Supabase.instance.client;
 
   static const _timeout = Duration(seconds: 20);
+
+  /// Starts paying [orderId] with [method]: the `xendit-create-payment`
+  /// function saves a pending payment (`start_payment()`) and creates a
+  /// Xendit payment page showing only that method's channels.
+  Future<PaymentLink> startPayment({
+    required String orderId,
+    required PaymentMethodOption method,
+  }) async {
+    const fallback = 'Could not open the payment page. Please try again.';
+    Object? data;
+    try {
+      final response = await _db.functions
+          .invoke(
+            'xendit-create-payment',
+            body: {'order_id': orderId, 'method': method.dbValue},
+          )
+          .timeout(_timeout);
+      data = response.data;
+    } on FunctionException catch (error) {
+      debugPrint('OrderRepository: ${error.status} ${error.details}');
+      // The function's errors (order expired, menu closed...) are written
+      // for customers.
+      final details = error.details;
+      throw OrderFailure(
+        details is Map && details['error'] is String
+            ? details['error'] as String
+            : fallback,
+      );
+    } catch (error) {
+      debugPrint('OrderRepository: $error');
+      throw OrderFailure(kDebugMode ? '$fallback\n[$error]' : fallback);
+    }
+
+    final body = data is Map ? data : const <String, dynamic>{};
+    final url = Uri.tryParse('${body['payment_link_url']}');
+    final paymentId = body['payment_id'];
+    if (url == null || !url.isScheme('https') || paymentId is! String) {
+      throw const OrderFailure(fallback);
+    }
+    return PaymentLink(
+      paymentId: paymentId,
+      url: url,
+      method: method,
+      expiresAt: DateTime.tryParse('${body['expires_at']}')?.toLocal(),
+    );
+  }
 
   /// The order's status, total, payment deadline and latest payment method.
   Future<OrderPaymentState> loadPaymentState(String orderId) async {

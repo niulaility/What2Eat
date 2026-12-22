@@ -1,17 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../student/theme/what2eat_theme.dart';
 import 'data/order_repository.dart';
 import 'models/cart_models.dart';
-import 'order_confirmation_page.dart';
-import 'order_navigation.dart';
 import 'widgets/order_widgets.dart';
 
-/// Select a payment method and pay for a 'pending_payment' order.
-/// The order's status, amount and deadline are read from the database; the
-/// payment itself is still simulated (W2E-143 opens Xendit).
+/// Select a payment method and pay for a 'pending_payment' order on
+/// Xendit's payment page. The order's status, amount and deadline are read
+/// from the database; only Xendit's callback marks the order paid.
 class PaymentPage extends StatefulWidget {
   const PaymentPage({super.key, required this.order});
   final PlacedOrder order;
@@ -20,8 +19,12 @@ class PaymentPage extends StatefulWidget {
   State<PaymentPage> createState() => _PaymentPageState();
 }
 
-class _PaymentPageState extends State<PaymentPage> {
+class _PaymentPageState extends State<PaymentPage>
+    with WidgetsBindingObserver {
   final _orders = OrderRepository();
+
+  /// The Xendit payment page opened most recently, if any.
+  PaymentLink? _link;
 
   PaymentMethodOption? _method;
   bool _paying = false;
@@ -46,7 +49,16 @@ class _PaymentPageState extends State<PaymentPage> {
     super.initState();
     _remaining = _timeLeft();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    WidgetsBinding.instance.addObserver(this);
     _fetch();
+  }
+
+  /// Back from the Xendit page: read the order again to see if it was paid.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _link != null && !_loading) {
+      _load();
+    }
   }
 
   /// Pull to refresh: reads the order again.
@@ -82,6 +94,7 @@ class _PaymentPageState extends State<PaymentPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     super.dispose();
   }
@@ -105,49 +118,58 @@ class _PaymentPageState extends State<PaymentPage> {
     setState(() => _remaining = _timeLeft());
   }
 
-  /// Interface only: stands in for start_payment() + the payment gateway.
-  Future<bool> _simulateGateway(PaymentMethodOption method) async {
-    await Future<void>.delayed(const Duration(seconds: 2));
-    return true;
+  /// The link already opened for [method] that can still be paid, if any.
+  PaymentLink? _openLinkFor(PaymentMethodOption method) {
+    final link = _link;
+    return link != null &&
+            link.method == method &&
+            link.isUsableAt(DateTime.now())
+        ? link
+        : null;
   }
 
+  /// Opens Xendit's payment page for the chosen method. The same method
+  /// reopens the page already created; another method creates a new one
+  /// (the server cancels the old link).
   Future<void> _pay() async {
     final method = _method;
     if (method == null) {
       setState(() => _error = 'Choose a payment method to continue.');
       return;
     }
-    if (_loading || _loadError != null || _expired) return;
+    if (_paying || _loading || _loadError != null || _expired) return;
     setState(() {
       _paying = true;
       _error = null;
     });
 
-    final succeeded = await _simulateGateway(method);
-    if (!mounted) return;
+    try {
+      final link =
+          _openLinkFor(method) ??
+          await _orders.startPayment(orderId: widget.order.id, method: method);
+      if (!mounted) return;
+      setState(() => _link = link);
 
-    if (!succeeded) {
-      setState(() {
-        _paying = false;
-        _error = 'Payment was not successful. Please try again or choose '
-            'another payment method.';
-      });
-      return;
+      // In-app browser (Custom Tab / Safari view), so bank and e-wallet
+      // apps can hand back to the payment page.
+      final opened = await launchUrl(
+        link.url,
+        mode: LaunchMode.inAppBrowserView,
+      ).catchError((Object _) => false);
+      if (!opened && mounted) {
+        setState(
+          () => _error =
+              'Could not open the payment page. Please try again.',
+        );
+      }
+    } on OrderFailure catch (failure) {
+      if (!mounted) return;
+      setState(() => _error = failure.message);
+      // The order may have expired or the menu closed: show its real state.
+      unawaited(_load());
+    } finally {
+      if (mounted) setState(() => _paying = false);
     }
-
-    _ticker?.cancel();
-    await Navigator.of(context).pushAndRemoveUntil<void>(
-      MaterialPageRoute(
-        builder: (_) => OrderConfirmationPage(
-          confirmed: ConfirmedOrder(
-            order: widget.order,
-            paymentMethod: method,
-            paidAt: DateTime.now(),
-          ),
-        ),
-      ),
-      isOrderMenuRoute,
-    );
   }
 
   Future<void> _confirmLeave() async {
@@ -249,6 +271,8 @@ class _PaymentPageState extends State<PaymentPage> {
                   },
                 ),
               ),
+              if (_link != null && _error == null)
+                const _PaymentStartedNotice(),
               if (_error != null) _ErrorBox(message: _error!),
             ],
             OrderSectionCard(
@@ -279,7 +303,11 @@ class _PaymentPageState extends State<PaymentPage> {
                 onPressed: () => Navigator.of(context).pop(),
               )
             : OrderBottomAction(
-                label: _method == null ? 'Choose a payment method' : 'Pay now',
+                label: _method == null
+                    ? 'Choose a payment method'
+                    : _openLinkFor(_method!) != null
+                    ? 'Open payment page'
+                    : 'Pay now',
                 trailing: _method == null ? null : formatRm(_totalCents),
                 busy: _paying || _loading,
                 onPressed: payable ? _pay : null,
@@ -489,6 +517,40 @@ class _ClosedNotice extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Shown after Xendit's page has been opened, until the order is paid.
+class _PaymentStartedNotice extends StatelessWidget {
+  const _PaymentStartedNotice();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 14),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: What2EatTheme.softSurfaceAlt,
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: const Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.open_in_new, size: 20, color: What2EatTheme.forestGreen),
+        SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            'Complete your payment on the Xendit page, then come back here. '
+            'Closed it by accident? Tap Open payment page. Choosing another '
+            'method replaces the old payment link.',
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.4,
+              color: What2EatTheme.mutedText,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _ErrorBox extends StatelessWidget {
