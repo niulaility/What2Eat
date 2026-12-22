@@ -127,6 +127,19 @@ Only needed when setting up a new Supabase project or changing the backend.
 
    The sender address must belong to a domain verified in Resend. Keep the
    Resend key in Supabase secrets only, never in the app.
+6. **Payments (Xendit):** use the Test Mode keys from the Xendit dashboard.
+
+   ```bash
+   supabase secrets set XENDIT_SECRET_KEY=xnd_development_your_key XENDIT_CALLBACK_TOKEN=your_webhook_verification_token
+   supabase functions deploy xendit-create-payment
+   supabase functions deploy xendit-callback --no-verify-jwt
+   ```
+
+   In the Xendit dashboard, set the Payment Session webhook URL to
+   `https://<project-ref>.supabase.co/functions/v1/xendit-callback`.
+   Optionally set `XENDIT_SUCCESS_URL` and `XENDIT_CANCEL_URL` (HTTPS) for the
+   pages customers return to after paying. Keep both Xendit secrets in
+   Supabase only, never in the app.
 
 `supabase/seed.sql` creates an admin, a student and a vendor account for local
 development. The login details are in that file.
