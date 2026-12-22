@@ -96,29 +96,32 @@ class _VendorOrdersFixture extends VendorOrdersRepository {
 }
 
 void main() {
-  testWidgets('preview shows preparation and slip buttons without actions', (
-    tester,
-  ) async {
-    final preview = VendorOrderPreview(now: _menu.date);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: VendorOrdersPage(repository: preview)),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey('vendor-menu-orders-preview-lunch')),
-    );
-    await tester.pumpAndSettle();
-
-    for (final label in ['Preparation summary', 'Order slips']) {
-      final button = tester.widget<OutlinedButton>(
-        find.widgetWithText(OutlinedButton, label),
+  testWidgets(
+    'preview opens the preparation summary and keeps slips disabled',
+    (tester) async {
+      final preview = VendorOrderPreview(now: _menu.date);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: VendorOrdersPage(repository: preview)),
+        ),
       );
-      expect(button.onPressed, isNull);
-    }
-    expect(find.text('W2E-1042'), findsOneWidget);
-  });
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('vendor-menu-orders-preview-lunch')),
+      );
+      await tester.pumpAndSettle();
+
+      final slipButton = tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, 'Order slips'),
+      );
+      expect(slipButton.onPressed, isNull);
+      expect(find.text('W2E-1042'), findsOneWidget);
+      await tester.tap(find.text('Preparation summary'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 confirmed orders'), findsOneWidget);
+      expect(find.text('Preview · Sample vendor data'), findsOneWidget);
+    },
+  );
 
   test(
     'vendor preview works without Supabase and keeps demo changes in memory',
@@ -328,6 +331,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('No confirmed orders'), findsOneWidget);
       expect(find.text('W2E-004'), findsOneWidget);
+      await tester.tap(find.text('Preparation summary'));
+      await tester.pumpAndSettle();
+      expect(find.text('No confirmed food items to prepare'), findsOneWidget);
+      expect(find.textContaining('Rice bowl'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('All menus'), findsNothing);
@@ -350,14 +359,18 @@ void main() {
         tester.getTopLeft(find.text('Cancelled orders · 1')).dy,
         greaterThan(tester.getTopLeft(find.text('W2E-002')).dy),
       );
-      expect(
-        tester
-            .widget<OutlinedButton>(
-              find.widgetWithText(OutlinedButton, 'Preparation summary'),
-            )
-            .onPressed,
-        isNull,
-      );
+      await tester.tap(find.text('Preparation summary'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 confirmed orders'), findsOneWidget);
+      expect(find.text('5 × Rice bowl'), findsOneWidget);
+      expect(find.text('5 × Sauce · Chilli'), findsOneWidget);
+      expect(repository.requests.last, (
+        menuId: 'menu-a',
+        cancelled: false,
+        limit: null,
+      ));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await tester.tap(find.text('W2E-003'));
       await tester.pumpAndSettle();
       expect(find.text('Cancelled'), findsOneWidget);
