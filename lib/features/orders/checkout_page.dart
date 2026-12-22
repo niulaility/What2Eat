@@ -1,7 +1,6 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 
+import '../student/data/customer_menu_repository.dart';
 import '../student/theme/what2eat_theme.dart';
 import 'cart_store.dart';
 import 'data/cart_repository.dart';
@@ -22,12 +21,63 @@ class CheckoutPage extends StatefulWidget {
 
 class _CheckoutPageState extends State<CheckoutPage> {
   static const _noteLimit = 300;
+  // Fallback only: the database sets payment_expires_at.
   static const _paymentWindow = Duration(minutes: 15);
 
   final _formKey = GlobalKey<FormState>();
   final _block = TextEditingController();
   final _note = TextEditingController();
   bool _placing = false;
+
+  /// The cart and menu as last read from the database.
+  late MenuCart _cart = widget.cart;
+  bool _loading = true;
+  String? _loadError;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetch();
+  }
+
+  /// Pull to refresh: reads everything from the database again.
+  Future<void> _load() {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    return _fetch();
+  }
+
+  /// Reads the menu's times and the saved cart (items, quantities, prices)
+  /// from the database, so the page shows what will be ordered.
+  Future<void> _fetch() async {
+    String? error;
+    MenuCart? cart;
+    try {
+      final menu = await CustomerMenuRepository().loadMenu(
+        vendorId: widget.cart.vendor.id,
+        menuId: widget.cart.menuId,
+      );
+      cart = await widget.store.load(
+        vendor: widget.cart.vendor,
+        window: menu.window,
+        deliveryTimeRange: menu.deliveryTimeRange,
+      );
+      if (cart == null || cart.isEmpty) error = 'Your cart is empty.';
+    } on MenuBrowseFailure catch (failure) {
+      error = failure.message;
+    } on CartFailure catch (failure) {
+      error = failure.message;
+    }
+    if (!mounted) return;
+    setState(() {
+      if (cart != null && !cart.isEmpty) _cart = cart;
+      _loading = false;
+      _loadError = error;
+    });
+    if (error != null) _showMessage(error);
+  }
 
   @override
   void dispose() {
@@ -39,36 +89,28 @@ class _CheckoutPageState extends State<CheckoutPage> {
   Future<void> _placeOrder() async {
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
-    final cart = widget.cart;
+    if (_loading || _loadError != null) return;
+    final cart = _cart;
     if (!cart.window.isOpenAt(DateTime.now())) {
       _showMessage('Ordering for this meal session has closed.');
       return;
     }
 
     setState(() => _placing = true);
-    // Interface only: stands in for the place_order() call.
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    if (!mounted) return;
+    final blockNumber = _block.text.trim();
+    final note = _note.text.trim().isEmpty ? null : _note.text.trim();
+    // Copied before the store drops the cart.
+    final lines = List.of(cart.lines);
 
-    final now = DateTime.now();
-    final order = PlacedOrder(
-      orderNumber:
-          'W2E-${Random().nextInt(1000000).toString().padLeft(6, '0')}',
-      vendorName: cart.vendor.businessName,
-      window: cart.window,
-      deliveryTimeRange: cart.deliveryTimeRange,
-      lines: List.of(cart.lines),
-      totalCents: cart.totalCents,
-      details: CheckoutDetails(
-        blockNumber: _block.text.trim(),
-        deliveryNote: _note.text.trim().isEmpty ? null : _note.text.trim(),
-      ),
-      placedAt: now,
-      paymentExpiresAt: now.add(_paymentWindow),
-    );
-    // Placing the order empties this menu's cart.
+    // Saves a 'pending_payment' order with the delivery details, and deletes
+    // the cart, in the database.
+    final Map<String, dynamic> row;
     try {
-      await widget.store.clear(cart.menuId);
+      row = await widget.store.placeOrder(
+        menuId: cart.menuId,
+        blockNumber: blockNumber,
+        deliveryNote: note,
+      );
     } on CartFailure catch (error) {
       if (!mounted) return;
       setState(() => _placing = false);
@@ -76,6 +118,27 @@ class _CheckoutPageState extends State<CheckoutPage> {
       return;
     }
     if (!mounted) return;
+
+    final placedAt =
+        DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ??
+        DateTime.now();
+    final order = PlacedOrder(
+      id: row['id'] as String,
+      orderNumber: row['order_number'] as String,
+      vendorName: cart.vendor.businessName,
+      window: cart.window,
+      deliveryTimeRange: cart.deliveryTimeRange,
+      lines: lines,
+      // Prices are recalculated by the database.
+      totalCents: ((row['total_amount'] as num) * 100).round(),
+      details: CheckoutDetails(blockNumber: blockNumber, deliveryNote: note),
+      placedAt: placedAt,
+      paymentExpiresAt:
+          DateTime.tryParse(
+            row['payment_expires_at'] as String? ?? '',
+          )?.toLocal() ??
+          placedAt.add(_paymentWindow),
+    );
 
     await Navigator.of(context).pushAndRemoveUntil<void>(
       MaterialPageRoute(builder: (_) => PaymentPage(order: order)),
@@ -91,7 +154,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cart = widget.cart;
+    final cart = _cart;
     return Scaffold(
       backgroundColor: What2EatTheme.creamBackground,
       appBar: AppBar(
@@ -101,8 +164,12 @@ class _CheckoutPageState extends State<CheckoutPage> {
       ),
       body: Form(
         key: _formKey,
-        child: ListView(
+        child: RefreshIndicator(
+          color: What2EatTheme.forestGreen,
+          onRefresh: _load,
+          child: ListView(
           key: const ValueKey('checkout-content'),
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
             OrderMenuHeader(
@@ -158,12 +225,14 @@ class _CheckoutPageState extends State<CheckoutPage> {
             const _PaymentNotice(),
           ],
         ),
+        ),
       ),
       bottomNavigationBar: OrderBottomAction(
         label: 'Place order',
         trailing: formatRm(cart.totalCents),
-        busy: _placing,
-        onPressed: _placeOrder,
+        note: _loadError,
+        busy: _placing || _loading,
+        onPressed: _loadError == null ? _placeOrder : null,
       ),
     );
   }

@@ -78,6 +78,7 @@ class CheckoutDetails {
 /// Interface-only for now: created locally, not stored.
 class PlacedOrder {
   const PlacedOrder({
+    required this.id,
     required this.orderNumber,
     required this.vendorName,
     required this.window,
@@ -89,6 +90,8 @@ class PlacedOrder {
     required this.paymentExpiresAt,
   });
 
+  /// The `orders` row id.
+  final String id;
   final String orderNumber, vendorName, deliveryTimeRange;
   final MenuSessionWindow window;
   final List<CartLine> lines;

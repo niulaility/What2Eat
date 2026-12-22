@@ -292,6 +292,36 @@ class CartRepository {
     },
   );
 
+  /// Checks out the customer's cart for [menuId] with `place_order()`: the
+  /// database re-checks the menu, prices and choices, saves a
+  /// 'pending_payment' order with the delivery details and deletes the cart.
+  /// Returns the order row.
+  Future<Map<String, dynamic>> placeOrder({
+    required String menuId,
+    required String blockNumber,
+    String? deliveryNote,
+  }) => _guard('Could not place your order. Please try again.', () async {
+    final cart = await _db
+        .from('carts')
+        .select('id')
+        .eq('menu_id', menuId)
+        .maybeSingle();
+    if (cart == null) throw const CartFailure('Your cart is empty.');
+
+    final order = await _db.rpc<dynamic>(
+      'place_order',
+      params: {
+        'p_cart_id': cart['id'],
+        'p_block_number': blockNumber,
+        'p_delivery_note': deliveryNote,
+      },
+    );
+    if (order is! Map) {
+      throw const CartFailure('Could not place your order. Please try again.');
+    }
+    return Map<String, dynamic>.from(order);
+  });
+
   Future<T> _guard<T>(String fallback, Future<T> Function() request) async {
     try {
       return await request().timeout(_timeout);

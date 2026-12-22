@@ -88,6 +88,23 @@ class CartStore extends ChangeNotifier {
     if (_carts.remove(menuId) != null) notifyListeners();
   }
 
+  /// Places a 'pending_payment' order from the cart for [menuId]. The
+  /// database deletes the cart, so it is dropped here too. Throws
+  /// [CartFailure] with a customer-facing message.
+  Future<Map<String, dynamic>> placeOrder({
+    required String menuId,
+    required String blockNumber,
+    String? deliveryNote,
+  }) async {
+    final order = await _repository.placeOrder(
+      menuId: menuId,
+      blockNumber: blockNumber,
+      deliveryNote: deliveryNote,
+    );
+    if (_carts.remove(menuId) != null) notifyListeners();
+    return order;
+  }
+
   Future<void> _reload(MenuCart cart) => load(
     vendor: cart.vendor,
     window: cart.window,
