@@ -56,14 +56,25 @@ class MenuCart {
   bool get isEmpty => lines.isEmpty;
 }
 
+/// The payment methods, matching the database's `payment_method` values.
 enum PaymentMethodOption {
-  onlineBanking('Online banking', Icons.account_balance_outlined),
-  card('Card', Icons.credit_card_outlined),
-  ewallet('E-wallet', Icons.account_balance_wallet_outlined);
+  onlineBanking('Online banking', Icons.account_balance_outlined, 'online_banking'),
+  card('Card', Icons.credit_card_outlined, 'card'),
+  ewallet('E-wallet', Icons.account_balance_wallet_outlined, 'ewallet');
 
-  const PaymentMethodOption(this.label, this.icon);
+  const PaymentMethodOption(this.label, this.icon, this.dbValue);
   final String label;
   final IconData icon;
+
+  /// The value saved in `payments.method`.
+  final String dbValue;
+
+  static PaymentMethodOption? fromDb(String? value) {
+    for (final method in values) {
+      if (method.dbValue == value) return method;
+    }
+    return null;
+  }
 }
 
 /// Checkout details entered by the customer.
