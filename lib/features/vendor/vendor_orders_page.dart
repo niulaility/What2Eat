@@ -177,7 +177,14 @@ class _VendorOrdersPageState extends State<VendorOrdersPage> {
                       runSpacing: 8,
                       children: [
                         OutlinedButton.icon(
-                          onPressed: null,
+                          onPressed: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => _PreparationPage(
+                                menu: menu,
+                                repository: widget.repository,
+                              ),
+                            ),
+                          ),
                           icon: const Icon(Icons.checklist),
                           label: const Text('Preparation summary'),
                         ),
@@ -453,4 +460,101 @@ Map<VendorPreparationFood, VendorPreparationLine> vendorPreparationTotals(
     }
   }
   return totals;
+}
+
+class _PreparationPage extends StatefulWidget {
+  const _PreparationPage({required this.menu, required this.repository});
+
+  final VendorOrderMenu menu;
+  final VendorOrderDataSource repository;
+
+  @override
+  State<_PreparationPage> createState() => _PreparationPageState();
+}
+
+class _PreparationPageState extends State<_PreparationPage> {
+  late Future<List<VendorReceivedOrder>> _orders = _loadOrders();
+
+  Future<List<VendorReceivedOrder>> _loadOrders() =>
+      widget.repository.orders(menuId: widget.menu.id);
+
+  Future<void> _refresh() async {
+    final orders = _loadOrders();
+    setState(() => _orders = orders);
+    await orders.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+  }
+
+  @override
+  Widget build(BuildContext context) => VendorOrderScaffold(
+    title: 'Preparation summary',
+    body: FutureBuilder<List<VendorReceivedOrder>>(
+      future: _orders,
+      builder: (context, snapshot) {
+        final orders = [
+          for (final order in snapshot.data ?? const <VendorReceivedOrder>[])
+            if (!order.cancelled) order,
+        ];
+        final totals = vendorPreparationTotals(orders);
+        final foods = totals.keys.toList()
+          ..sort((a, b) => a.name.compareTo(b.name));
+        return RefreshIndicator(
+          onRefresh: _refresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (widget.repository.isPreview) const VendorOrderPreviewBanner(),
+              VendorSectionTitle(vendorOrderMenuLabel(widget.menu)),
+              if (snapshot.connectionState != ConnectionState.done)
+                const Center(child: CircularProgressIndicator())
+              else if (snapshot.hasError)
+                TextButton(
+                  onPressed: _refresh,
+                  child: const Text('Could not load preparation totals. Retry'),
+                )
+              else if (foods.isEmpty)
+                const VendorPanel(
+                  child: Text('No confirmed food items to prepare'),
+                )
+              else ...[
+                Text(
+                  orders.length == 1
+                      ? '1 confirmed order'
+                      : '${orders.length} confirmed orders',
+                  style: vendorText(14, color: VendorColors.muted),
+                ),
+                const SizedBox(height: 12),
+                for (final food in foods)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: VendorPanel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            '${totals[food]!.quantity} × ${food.name}',
+                            style: vendorText(18, weight: FontWeight.w600),
+                          ),
+                          for (final option in totals[food]!.options.entries)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                '${option.value} × ${option.key.group} · ${option.key.name}',
+                                style: vendorText(
+                                  14,
+                                  color: VendorColors.muted,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        );
+      },
+    ),
+  );
 }
