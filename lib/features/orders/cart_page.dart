@@ -94,9 +94,57 @@ class _CartPageState extends State<CartPage> {
     super.dispose();
   }
 
+  /// Re-reads the cart from the database, then opens checkout with the
+  /// latest items and prices. Stops if the menu has closed, the cart is
+  /// empty, or an item has sold out.
   Future<void> _checkout(MenuCart cart) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    MenuCart? latest;
+    String? problem;
+    try {
+      latest = await _store.load(
+        vendor: cart.vendor,
+        window: cart.window,
+        deliveryTimeRange: cart.deliveryTimeRange,
+      );
+      if (latest == null || latest.lines.isEmpty) {
+        problem = 'Your cart is empty.';
+      } else if (!latest.window.isOpenAt(DateTime.now())) {
+        problem = 'Ordering for this meal session has closed.';
+      } else {
+        final soldOut = [
+          for (final line in latest.lines)
+            if (!line.item.isAvailable) line.item.name,
+        ];
+        if (soldOut.isNotEmpty) {
+          problem =
+              '${soldOut.join(', ')} ${soldOut.length == 1 ? 'is' : 'are'} '
+              'sold out. Remove ${soldOut.length == 1 ? 'it' : 'them'} '
+              'to continue.';
+        }
+      }
+    } on CartFailure catch (error) {
+      problem = error.message;
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+    if (!mounted) return;
+    if (problem != null || latest == null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(problem ?? 'Your cart is empty.'),
+          ),
+        );
+      return;
+    }
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => CheckoutPage(cart: cart, store: _store)),
+      MaterialPageRoute(
+        builder: (_) => CheckoutPage(cart: latest!, store: _store),
+      ),
     );
   }
 
@@ -220,6 +268,7 @@ class _CartPageState extends State<CartPage> {
                 note: isOpen
                     ? null
                     : 'Ordering for this meal session has closed.',
+                busy: _saving,
                 onPressed: isOpen ? () => _checkout(cart) : null,
               ),
       );
