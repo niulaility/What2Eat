@@ -18,7 +18,6 @@ import 'vendor_menu_editor.dart';
 import 'vendor_menu_schedule_repository.dart';
 import 'vendor_order_notifications_page.dart';
 import 'vendor_order_preview.dart';
-import 'vendor_order_slips.dart' show vendorOrderMoney;
 import 'vendor_orders_page.dart';
 import 'vendor_orders_repository.dart';
 import 'vendor_payout_bank_page.dart';
@@ -53,70 +52,6 @@ class VendorDashboardPage extends StatefulWidget {
   State<VendorDashboardPage> createState() => _VendorDashboardPageState();
 }
 
-class _LatestOrderRow extends StatelessWidget {
-  const _LatestOrderRow({required this.order, required this.onTap});
-
-  final VendorReceivedOrder order;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => InkWell(
-    key: ValueKey('vendor-home-order-${order.id}'),
-    onTap: onTap,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        order.number,
-                        style: vendorText(16, weight: FontWeight.w600),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        vendorOrderMoney(order.total),
-                        textAlign: TextAlign.end,
-                        style:
-                            vendorText(
-                              16,
-                              weight: FontWeight.w600,
-                              color: VendorColors.green,
-                            ).copyWith(
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(vendorOrderMenuLabel(order.menu), style: vendorText(14)),
-                Text(
-                  'Received ${vendorDateTime(order.placedAt)}',
-                  style: vendorText(13, color: VendorColors.muted),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          const Icon(Icons.chevron_right, size: 20, color: VendorColors.muted),
-        ],
-      ),
-    ),
-  );
-}
-
 class _VendorDashboardPageState extends State<VendorDashboardPage>
     with WidgetsBindingObserver {
   late String _name = widget.name;
@@ -140,11 +75,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   final _busyMenus = <String>{};
   late final VendorOrderDataSource? _ordersRepository =
       widget.ordersRepository ??
-      (widget.catalog == null ? VendorOrdersRepository() : null);
-  late final VendorOrderDataSource? _orderPreview =
-      widget.ordersRepository ??
       (widget.catalog == null ? VendorOrderPreview() : null);
-  Future<List<VendorReceivedOrder>>? _latestOrders;
   Future<bool>? _hasUnread;
   void Function()? _stopWatchingOrders;
 
@@ -160,80 +91,15 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     _loadFoods();
     _loadMenus();
     _refreshNotifications();
-    _loadLatestOrders();
-    _stopWatchingOrders = _ordersRepository?.watchNotifications((type) {
-      if (mounted &&
-          (type == null || type == 'new_order' || type == 'order_cancelled')) {
-        setState(_loadLatestOrders);
-      }
+    _stopWatchingOrders = _ordersRepository?.watchNotifications((_) {
+      if (mounted) setState(_refreshNotifications);
     });
   }
 
   void _refreshNotifications() {
-    _hasUnread = _orderPreview?.hasUnreadNotifications();
+    _hasUnread = _ordersRepository?.hasUnreadNotifications();
     _hasUnread?.ignore();
   }
-
-  void _loadLatestOrders() {
-    _latestOrders = _ordersRepository?.orders(limit: 3);
-    _latestOrders?.ignore();
-  }
-
-  Widget _latestReceivedOrders(VendorOrderDataSource repository) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      VendorSectionTitle(
-        'Latest received orders',
-        action: TextButton(
-          onPressed: () => _navigate(_ordersTab),
-          child: const Text('View all'),
-        ),
-      ),
-      FutureBuilder<List<VendorReceivedOrder>>(
-        future: _latestOrders,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return VendorPanel(
-              child: TextButton(
-                onPressed: () => setState(_loadLatestOrders),
-                child: const Text('Could not load orders. Retry'),
-              ),
-            );
-          }
-          final orders = snapshot.data;
-          if (orders == null) return const LinearProgressIndicator();
-          if (orders.isEmpty) {
-            return const VendorPanel(child: Text('No received orders yet'));
-          }
-          return VendorPanel(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                for (final (index, order) in orders.indexed) ...[
-                  if (index > 0)
-                    const Divider(
-                      height: 1,
-                      indent: 16,
-                      endIndent: 16,
-                      color: VendorColors.line,
-                    ),
-                  _LatestOrderRow(
-                    order: order,
-                    onTap: () => openVendorOrder(
-                      context,
-                      repository,
-                      order.id,
-                      initialOrder: order,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
-    ],
-  );
 
   void _openMenuOrders(VendorMenu menu) {
     final repository = _ordersRepository;
@@ -255,7 +121,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   }
 
   void _openSettings() {
-    final repository = _orderPreview;
+    final repository = _ordersRepository;
     if (repository == null) return;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -327,10 +193,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      setState(() {
-        _refreshNotifications();
-        _loadLatestOrders();
-      });
+      _refreshNotifications();
       _refreshMenus();
     }
   }
@@ -347,10 +210,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
 
   void _navigate(int tab) {
     if (_tab == tab) return;
-    setState(() {
-      _tab = tab;
-      if (tab == 0) _loadLatestOrders();
-    });
+    setState(() => _tab = tab);
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
@@ -658,7 +518,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                 ),
               ),
               actions: [
-                if (_orderPreview case final repository?)
+                if (_ordersRepository case final repository?)
                   FutureBuilder<bool>(
                     future: _hasUnread,
                     builder: (context, snapshot) => IconButton(
@@ -698,7 +558,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                         ],
                       ),
                     ),
-                    if (_orderPreview != null)
+                    if (_ordersRepository != null)
                       const PopupMenuItem(
                         value: 'settings',
                         child: Row(
@@ -869,10 +729,6 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
           icon: const Icon(Icons.add),
           label: const Text('Create menu'),
         ),
-        if (_ordersRepository case final repository?) ...[
-          const SizedBox(height: 24),
-          _latestReceivedOrders(repository),
-        ],
       ],
     );
   }

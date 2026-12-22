@@ -185,7 +185,7 @@ class VendorOrdersRepository implements VendorOrderDataSource {
           .eq('status', cancelled ? 'cancelled' : 'confirmed');
       if (menuId != null) filter = filter.eq('menu_id', menuId);
       final rows = await filter
-          .order(cancelled ? 'cancelled_at' : 'confirmed_at', ascending: false)
+          .order(cancelled ? 'cancelled_at' : 'confirmed_at')
           .order('id')
           .range(offset, offset + pageSize - 1)
           .timeout(_timeout);
