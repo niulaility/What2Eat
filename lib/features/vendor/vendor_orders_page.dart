@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../shared/widgets/dashboard_backdrop.dart';
-import 'vendor_order_slips.dart' show vendorOrderMoney;
+import 'vendor_order_slips.dart';
 import 'vendor_orders_repository.dart';
 import 'vendor_ui.dart';
 
@@ -120,9 +120,25 @@ class _VendorOrdersPageState extends State<VendorOrdersPage> {
   Future<void> _refreshOrders() async {
     if (!mounted) return;
     final orders = _loadOrders();
-    setState(() => _orders = orders);
+    // Block body: an arrow would hand the Future back to setState, which
+    // Flutter rejects, so live updates failed to refresh the list.
+    setState(() {
+      _orders = orders;
+    });
     await orders.then<void>((_) {}, onError: (Object _, StackTrace _) {});
   }
+
+  /// Opens every confirmed order's slip to view, print or download.
+  void _openSlips(VendorOrderMenu menu, List<VendorReceivedOrder> confirmed) =>
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => VendorOrderSlipsPage(
+            orders: confirmed,
+            menu: menu,
+            preview: widget.repository.isPreview,
+          ),
+        ),
+      );
 
   Widget _orderRow(VendorReceivedOrder order) => VendorOrderRow(
     order: order,
@@ -189,9 +205,18 @@ class _VendorOrdersPageState extends State<VendorOrdersPage> {
                           label: const Text('Preparation summary'),
                         ),
                         OutlinedButton.icon(
-                          onPressed: null,
+                          key: const ValueKey('vendor-order-slips'),
+                          // Nothing to print until an order is confirmed;
+                          // the list below says so.
+                          onPressed: confirmed.isEmpty
+                              ? null
+                              : () => _openSlips(menu, confirmed),
                           icon: const Icon(Icons.print_outlined),
-                          label: const Text('Order slips'),
+                          label: Text(
+                            confirmed.isEmpty
+                                ? 'Order slips'
+                                : 'Order slips (${confirmed.length})',
+                          ),
                         ),
                       ],
                     ),
@@ -424,6 +449,28 @@ class _OrderDetailsPageState extends State<_OrderDetailsPage> {
                 ],
               ),
             ),
+            // Print just this order, e.g. to replace a lost or late slip.
+            // Cancelled orders are not prepared, so they have no slip.
+            if (!order.cancelled) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                key: const ValueKey('print-order-slip'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                ),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => VendorOrderSlipsPage(
+                      orders: [order],
+                      menu: order.menu,
+                      preview: widget.repository.isPreview,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.print_outlined),
+                label: const Text('Print slip'),
+              ),
+            ],
           ],
         );
       },
@@ -480,7 +527,11 @@ class _PreparationPageState extends State<_PreparationPage> {
 
   Future<void> _refresh() async {
     final orders = _loadOrders();
-    setState(() => _orders = orders);
+    // Block body: an arrow would hand the Future back to setState, which
+    // Flutter rejects, so live updates failed to refresh the list.
+    setState(() {
+      _orders = orders;
+    });
     await orders.then<void>((_) {}, onError: (Object _, StackTrace _) {});
   }
 

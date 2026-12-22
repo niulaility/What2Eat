@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -95,33 +96,44 @@ class _VendorOrdersFixture extends VendorOrdersRepository {
   void Function() watchNotifications(void Function(String?) onChange) => () {};
 }
 
-void main() {
-  testWidgets(
-    'preview opens the preparation summary and keeps slips disabled',
-    (tester) async {
-      final preview = VendorOrderPreview(now: _menu.date);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: VendorOrdersPage(repository: preview)),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('vendor-menu-orders-preview-lunch')),
-      );
-      await tester.pumpAndSettle();
+/// Sends one live "new order" update as soon as a page starts watching.
+class _LiveOrdersFixture extends _VendorOrdersFixture {
+  @override
+  void Function() watchNotifications(void Function(String?) onChange) {
+    Future<void>.microtask(() => onChange('new_order'));
+    return () {};
+  }
+}
 
-      final slipButton = tester.widget<OutlinedButton>(
-        find.widgetWithText(OutlinedButton, 'Order slips'),
-      );
-      expect(slipButton.onPressed, isNull);
-      expect(find.text('W2E-1042'), findsOneWidget);
-      await tester.tap(find.text('Preparation summary'));
-      await tester.pumpAndSettle();
-      expect(find.text('2 confirmed orders'), findsOneWidget);
-      expect(find.text('Preview · Sample vendor data'), findsOneWidget);
-    },
-  );
+int pdfPages(Uint8List bytes) =>
+    RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(bytes)).length;
+
+void main() {
+  testWidgets('preview opens the preparation summary and sample order slips', (
+    tester,
+  ) async {
+    final preview = VendorOrderPreview(now: _menu.date);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VendorOrdersPage(repository: preview)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('vendor-menu-orders-preview-lunch')),
+    );
+    await tester.pumpAndSettle();
+
+    final slipButton = tester.widget<OutlinedButton>(
+      find.byKey(const ValueKey('vendor-order-slips')),
+    );
+    expect(slipButton.onPressed, isNotNull);
+    expect(find.text('W2E-1042'), findsOneWidget);
+    await tester.tap(find.text('Preparation summary'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 confirmed orders'), findsOneWidget);
+    expect(find.text('Preview · Sample vendor data'), findsOneWidget);
+  });
 
   test(
     'vendor preview works without Supabase and keeps demo changes in memory',
@@ -175,11 +187,247 @@ void main() {
       final bowl = totals[(id: 'food-a', name: 'Rice bowl')]!;
       expect(bowl.quantity, 5);
       expect(bowl.options, {(group: 'Sauce', name: 'Chilli'): 5});
-      final pdf = latin1.decode(await buildVendorOrderSlips(orders));
-      expect(pdf, startsWith('%PDF-'));
-      expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf), hasLength(2));
+      // The cancelled order is left out of every layout.
+      expect(vendorSlipOrders(orders).map((o) => o.number), [
+        'W2E-001',
+        'W2E-002',
+      ]);
+      final receipts = await buildVendorOrderSlips(orders);
+      expect(latin1.decode(receipts), startsWith('%PDF-'));
+      // One receipt per order, one A4 sheet per order, or both on one sheet.
+      expect(pdfPages(receipts), 2);
+      expect(
+        pdfPages(
+          await buildVendorOrderSlips(
+            orders,
+            layout: VendorSlipLayout.onePerPage,
+          ),
+        ),
+        2,
+      );
+      expect(
+        pdfPages(
+          await buildVendorOrderSlips(orders, layout: VendorSlipLayout.compact),
+        ),
+        1,
+      );
     },
   );
+
+  testWidgets('Order slips opens every confirmed slip to view and download', (
+    tester,
+  ) async {
+    final preview = VendorOrderPreview(now: _menu.date);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VendorOrdersPage(repository: preview)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('vendor-menu-orders-preview-lunch')),
+    );
+    await tester.pumpAndSettle();
+    final button = find.byKey(const ValueKey('vendor-order-slips'));
+    expect(
+      find.descendant(of: button, matching: find.text('Order slips (2)')),
+      findsOneWidget,
+    );
+    await tester.tap(button);
+    // Building the PDF and the preview run outside the test clock.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 500)),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final page = tester.widget<VendorOrderSlipsPage>(
+      find.byType(VendorOrderSlipsPage),
+    );
+    expect(page.orders, hasLength(2));
+    expect(page.preview, isTrue);
+    expect(find.text('Order slips (2)'), findsWidgets);
+    expect(find.text('Download PDF'), findsOneWidget);
+    // Receipt is the default; the other layouts can be chosen.
+    expect(find.textContaining('80 mm receipt printer'), findsOneWidget);
+    await tester.tap(find.text('Compact'));
+    await tester.pump();
+    expect(find.textContaining('Cut along the dashed lines'), findsOneWidget);
+    await tester.tap(find.text('Full page'));
+    await tester.pump();
+    expect(find.textContaining('One order per A4 sheet'), findsOneWidget);
+  });
+
+  testWidgets('a live new order refreshes the list without an error', (
+    tester,
+  ) async {
+    final repository = _LiveOrdersFixture();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VendorOrdersPage(repository: repository, menu: _menu),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // Loaded once on open and again for the live update.
+    expect(repository.requests.where((r) => !r.cancelled), hasLength(2));
+    expect(find.text('W2E-001'), findsOneWidget);
+  });
+
+  for (final size in [(320.0, 2.0), (411.0, 1.0)]) {
+    testWidgets('slips page fits ${size.$1} wide at ${size.$2}x text', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(size.$1, 891);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(size.$2)),
+            child: child!,
+          ),
+          home: VendorOrderSlipsPage(
+            orders: [VendorReceivedOrder.fromRow(_row('001', 2))],
+            menu: _menu,
+          ),
+        ),
+      );
+      await tester.pump();
+      for (final label in ['Compact', 'Full page', 'Receipt']) {
+        await tester.tap(find.text(label));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+
+  testWidgets('one order can be printed on its own from its details', (
+    tester,
+  ) async {
+    final repository = _VendorOrdersFixture();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VendorOrdersPage(repository: repository, menu: _menu),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('W2E-002'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('print-order-slip')));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final page = tester.widget<VendorOrderSlipsPage>(
+      find.byType(VendorOrderSlipsPage),
+    );
+    expect(page.orders.single.number, 'W2E-002');
+    expect(find.text('Slip W2E-002'), findsOneWidget);
+    // Back on the list, a cancelled order has nothing to print.
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator
+      ..pop()
+      ..pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('W2E-003'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cancelled'), findsOneWidget);
+    expect(find.byKey(const ValueKey('print-order-slip')), findsNothing);
+  });
+
+  testWidgets('the slips page remembers the last layout', (tester) async {
+    Widget slips() => MaterialApp(
+      home: VendorOrderSlipsPage(
+        orders: [VendorReceivedOrder.fromRow(_row('001', 1))],
+        menu: _menu,
+      ),
+    );
+    await tester.pumpWidget(slips());
+    await tester.pump();
+    await tester.tap(find.text('Full page'));
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(slips());
+    await tester.pump();
+    expect(find.textContaining('On one A4 sheet'), findsOneWidget);
+    // Leave the default for other tests.
+    await tester.tap(find.text('Receipt'));
+    await tester.pump();
+  });
+
+  test('slips are sorted by delivery block and fill several pages', () async {
+    VendorReceivedOrder order(String id, String block) =>
+        VendorReceivedOrder.fromRow({..._row(id, 1), 'block_number': block});
+    final sorted = vendorSlipOrders([
+      order('003', 'M2'),
+      order('001', 'b1'),
+      order('002', 'M2'),
+    ]);
+    expect(sorted.map((o) => o.number), ['W2E-001', 'W2E-002', 'W2E-003']);
+    final many = [
+      for (var i = 0; i < 40; i++) order('$i'.padLeft(3, '0'), 'B1'),
+    ];
+    final pages = pdfPages(
+      await buildVendorOrderSlips(many, layout: VendorSlipLayout.compact),
+    );
+    // Several slips per sheet: far fewer pages than orders.
+    expect(pages, greaterThan(1));
+    expect(pages, lessThan(20));
+    expect(
+      vendorSlipsFileName(_menu),
+      'what2eat-order-slips-2026-12-18-lunch-receipts.pdf',
+    );
+    expect(
+      vendorSlipsFileName(
+        _menu,
+        preview: true,
+        layout: VendorSlipLayout.compact,
+      ),
+      'what2eat-sample-order-slips-2026-12-18-lunch-a4-compact.pdf',
+    );
+  });
+
+  test('very long orders and unusual characters still produce slips', () async {
+    final long = VendorReceivedOrder.fromRow({
+      ..._row('001', 1),
+      'delivery_note': 'Tolong letak di pintu 🙏 谢谢',
+      'order_items': [
+        for (var i = 0; i < 70; i++)
+          {
+            'food_item_id': 'food-$i',
+            'food_name': 'Nasi lemak $i',
+            'quantity': 1,
+            'line_total': 5,
+            'order_item_options': [
+              {'group_name': 'Sambal', 'option_name': 'Pedas'},
+            ],
+          },
+      ],
+    });
+    // A receipt just grows longer; A4 layouts continue on the next sheet.
+    for (final layout in VendorSlipLayout.values) {
+      final pdf = await buildVendorOrderSlips([long], layout: layout);
+      expect(latin1.decode(pdf), startsWith('%PDF-'));
+      expect(
+        pdfPages(pdf),
+        layout == VendorSlipLayout.receipt ? 1 : greaterThan(1),
+      );
+    }
+    // A menu without confirmed orders still gives a valid document.
+    expect(
+      latin1.decode(await buildVendorOrderSlips(const [])),
+      startsWith('%PDF-'),
+    );
+  });
 
   test(
     'requests scope orders and bank writes to the signed-in vendor',
