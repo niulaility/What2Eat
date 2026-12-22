@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../orders/cart_page.dart';
 import '../orders/cart_store.dart';
+import '../orders/data/cart_repository.dart';
 import '../orders/models/cart_models.dart';
 import '../orders/order_navigation.dart';
 import 'data/customer_menu_repository.dart';
@@ -90,6 +91,7 @@ class _VendorSessionMenuPageState extends State<VendorSessionMenuPage>
         remaining.isNegative ? Duration.zero : remaining,
         _expire,
       );
+      unawaited(_loadCart(menu));
     } catch (error) {
       if (!mounted || request != _request) return;
       setState(() {
@@ -128,23 +130,11 @@ class _VendorSessionMenuPageState extends State<VendorSessionMenuPage>
         menuId: widget.menu.menuId,
         foodId: item.id,
         repository: _repository,
+        onAddToCart: _saveToCart,
       ),
     );
     _foodOpen = false;
-    final menu = _menu;
-    if (selection == null || menu == null || !mounted) return;
-    if (!menu.window.isOpenAt(DateTime.now())) {
-      _expire();
-      return;
-    }
-    _carts.add(
-      vendor: widget.vendor,
-      window: menu.window,
-      deliveryTimeRange: menu.deliveryTimeRange,
-      item: selection.item,
-      options: selection.options,
-      quantity: selection.quantity,
-    );
+    if (selection == null || !mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -156,6 +146,36 @@ class _VendorSessionMenuPageState extends State<VendorSessionMenuPage>
           action: SnackBarAction(label: 'View cart', onPressed: _openCart),
         ),
       );
+  }
+
+  /// Saves the selection to the customer's cart in the database.
+  /// Throws [CartFailure] so the food sheet can show the message.
+  Future<void> _saveToCart(FoodCartSelection selection) async {
+    final menu = _menu;
+    if (menu == null || !menu.window.isOpenAt(DateTime.now())) {
+      throw const CartFailure('Ordering for this meal session has closed.');
+    }
+    await _carts.add(
+      vendor: widget.vendor,
+      window: menu.window,
+      deliveryTimeRange: menu.deliveryTimeRange,
+      item: selection.item,
+      options: selection.options,
+      quantity: selection.quantity,
+    );
+  }
+
+  /// Loads this menu's saved cart so the cart bar shows it.
+  Future<void> _loadCart(CustomerMenu menu) async {
+    try {
+      await _carts.load(
+        vendor: widget.vendor,
+        window: menu.window,
+        deliveryTimeRange: menu.deliveryTimeRange,
+      );
+    } on CartFailure {
+      // The menu still works; the cart bar just stays hidden.
+    }
   }
 
   Future<void> _openCart() async {

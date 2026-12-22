@@ -35,12 +35,6 @@ class CartLine {
       (item.price * 100).round() +
       options.fold(0, (sum, o) => sum + (o.priceDelta * 100).round());
   int get lineTotalCents => unitPriceCents * quantity;
-
-  /// Lines with the same food and options are merged.
-  String get signature {
-    final ids = options.map((o) => o.optionId).toList()..sort();
-    return '${item.id}|${ids.join(',')}';
-  }
 }
 
 /// A customer's cart for exactly one menu (one vendor, date and meal session).

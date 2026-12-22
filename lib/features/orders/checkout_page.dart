@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../student/theme/what2eat_theme.dart';
 import 'cart_store.dart';
+import 'data/cart_repository.dart';
 import 'models/cart_models.dart';
 import 'order_navigation.dart';
 import 'payment_page.dart';
@@ -66,7 +67,15 @@ class _CheckoutPageState extends State<CheckoutPage> {
       paymentExpiresAt: now.add(_paymentWindow),
     );
     // Placing the order empties this menu's cart.
-    widget.store.clear(cart.menuId);
+    try {
+      await widget.store.clear(cart.menuId);
+    } on CartFailure catch (error) {
+      if (!mounted) return;
+      setState(() => _placing = false);
+      _showMessage(error.message);
+      return;
+    }
+    if (!mounted) return;
 
     await Navigator.of(context).pushAndRemoveUntil<void>(
       MaterialPageRoute(builder: (_) => PaymentPage(order: order)),
