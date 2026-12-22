@@ -198,50 +198,20 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
                 color: Colors.white,
                 border: Border(top: BorderSide(color: What2EatTheme.border)),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${formatRm(_priceCents)} each',
-                              style: const TextStyle(
-                                color: What2EatTheme.mutedText,
-                              ),
-                            ),
-                            Text(
-                              _food!.isAvailable
-                                  ? (_complete
-                                        ? 'Choices complete'
-                                        : 'Choose required options')
-                                  : 'Sold out',
-                              style: const TextStyle(
-                                color: What2EatTheme.darkGreenText,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      QuantityStepper(
-                        key: const ValueKey('food-quantity'),
-                        quantity: _quantity,
-                        onDecrease: _food!.isAvailable && _quantity > 1
-                            ? () => setState(() => _quantity--)
-                            : null,
-                        onIncrease:
-                            _food!.isAvailable && _quantity < _maxQuantity
-                            ? () => setState(() => _quantity++)
-                            : null,
-                      ),
-                    ],
+                  QuantityStepper(
+                    key: const ValueKey('food-quantity'),
+                    quantity: _quantity,
+                    onDecrease: _food!.isAvailable && _quantity > 1
+                        ? () => setState(() => _quantity--)
+                        : null,
+                    onIncrease: _food!.isAvailable && _quantity < _maxQuantity
+                        ? () => setState(() => _quantity++)
+                        : null,
                   ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
+                  const SizedBox(width: 12),
+                  Expanded(
                     child: FilledButton(
                       key: const ValueKey('food-add-to-cart'),
                       onPressed: _canAdd ? _addToCart : null,
@@ -350,34 +320,6 @@ class _CustomerFoodDetailsSheetState extends State<CustomerFoodDetailsSheet> {
             ),
           ),
         const SizedBox(height: 20),
-        if (food.customizationGroups.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: What2EatTheme.border),
-            ),
-            child: const Row(
-              children: [
-                Icon(
-                  Icons.check_circle_outline,
-                  color: What2EatTheme.oliveAccent,
-                  size: 20,
-                ),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Prepared as standard. No customization needed.',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: What2EatTheme.mutedText,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
         for (final group in food.customizationGroups) _group(group),
       ],
     );

@@ -397,11 +397,21 @@ class _FoodItemCard extends StatelessWidget {
   const _FoodItemCard({required this.item, required this.onTap});
   final MenuItem item;
   final VoidCallback onTap;
+  static const _greyscale = ColorFilter.matrix(<double>[
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0, 0, 0, 1, 0,
+  ]);
+
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
-    child: Material(
-      color: Colors.white,
+    child: Opacity(
+      // Sold out items are greyed out and can't be opened.
+      opacity: item.isAvailable ? 1 : .55,
+      child: Material(
+      color: item.isAvailable ? Colors.white : What2EatTheme.softSurface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: const BorderSide(color: What2EatTheme.border),
@@ -409,14 +419,19 @@ class _FoodItemCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         key: ValueKey('menu-food-${item.id}'),
-        onTap: onTap,
+        onTap: item.isAvailable ? onTap : null,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(14),
-                child: MenuFoodImage(item: item, size: 72),
+                child: item.isAvailable
+                    ? MenuFoodImage(item: item, size: 72)
+                    : ColorFiltered(
+                        colorFilter: _greyscale,
+                        child: MenuFoodImage(item: item, size: 72),
+                      ),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -443,7 +458,9 @@ class _FoodItemCard extends StatelessWidget {
                             vertical: 4,
                           ),
                           decoration: BoxDecoration(
-                            color: What2EatTheme.goldenYellow,
+                            color: item.isAvailable
+                                ? What2EatTheme.goldenYellow
+                                : What2EatTheme.border,
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text(
@@ -467,6 +484,7 @@ class _FoodItemCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     ),
   );
