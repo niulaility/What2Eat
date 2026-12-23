@@ -2,7 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../student/models/customer_discovery_models.dart';
+import '../../student/data/customer_discovery_repository.dart';
 import '../models/cart_models.dart';
+import '../models/order_history_models.dart';
 
 class OrderFailure implements Exception {
   const OrderFailure(this.message);
@@ -212,50 +214,7 @@ class OrderRepository {
       ];
       final payment = paid.isEmpty ? null : paid.first;
 
-      final items = [
-        for (final item in row['items'] as List<dynamic>? ?? [])
-          Map<String, dynamic>.from(item as Map),
-      ]..sort(
-          (a, b) =>
-              (a['created_at'] as String).compareTo(b['created_at'] as String),
-        );
-      final lines = <CartLine>[];
-      for (final item in items) {
-        final options = [
-          for (final option in item['options'] as List<dynamic>? ?? [])
-            Map<String, dynamic>.from(option as Map),
-        ];
-        final optionsTotal = options.fold<double>(
-          0,
-          (sum, o) => sum + (o['additional_price'] as num).toDouble(),
-        );
-        lines.add(
-          CartLine(
-            id: item['id'] as String,
-            quantity: (item['quantity'] as num).toInt(),
-            item: MenuItem(
-              id: item['food_item_id'] as String? ?? '',
-              vendorId: '',
-              sessionIds: const [],
-              name: item['food_name'] as String,
-              description: '',
-              // unit_price already includes the options' prices.
-              price: (item['unit_price'] as num).toDouble() - optionsTotal,
-              category: '',
-            ),
-            options: [
-              for (final option in options)
-                CartLineOption(
-                  groupId: '',
-                  groupTitle: option['group_name'] as String? ?? '',
-                  optionId: option['option_id'] as String? ?? '',
-                  optionName: option['option_name'] as String,
-                  priceDelta: (option['additional_price'] as num).toDouble(),
-                ),
-            ],
-          ),
-        );
-      }
+      final lines = _linesFrom(row['items']);
 
       DateTime? time(Object? value) =>
           value is String ? DateTime.tryParse(value)?.toLocal() : null;
@@ -292,5 +251,160 @@ class OrderRepository {
             : 'Could not load your order. Please try again.',
       );
     }
+  }
+
+  /// The signed-in customer's orders, newest first: awaiting payment,
+  /// confirmed, cancelled and expired, with their items, delivery details
+  /// and payment.
+  Future<List<OrderHistoryEntry>> loadOrderHistory() async {
+    try {
+      final customerId = await _db.rpc<dynamic>('current_customer_id');
+      if (customerId is! String) return const [];
+
+      final rows = await _db
+          .from('orders')
+          .select(
+            'id,order_number,vendor_id,menu_id,status,total_amount,'
+            'block_number,delivery_note,created_at,payment_expires_at,'
+            'cancellation_reason,'
+            'menu:menus(menu_date,meal_session,order_opening_at,'
+            'order_closing_at,delivery_start_time,delivery_end_time,'
+            'vendor:vendors(business_name)),'
+            'items:order_items(id,food_item_id,food_name,unit_price,quantity,'
+            'created_at,options:order_item_options(option_id,group_name,'
+            'option_name,additional_price)),'
+            'payments(method,status,paid_at,created_at)',
+          )
+          .eq('customer_id', customerId)
+          .order('created_at', ascending: false)
+          .timeout(_timeout);
+
+      final now = DateTime.now();
+      final orders = <OrderHistoryEntry>[];
+      for (final raw in rows) {
+        final row = Map<String, dynamic>.from(raw);
+        final menu = row['menu'] as Map<String, dynamic>?;
+        final session = CustomerDiscoveryRepository
+            .sessionsById[menu?['meal_session']];
+        if (menu == null || session == null) continue;
+
+        final payments = [
+          for (final payment in row['payments'] as List<dynamic>? ?? [])
+            Map<String, dynamic>.from(payment as Map),
+        ]..sort(
+            (a, b) =>
+                (b['created_at'] as String).compareTo(a['created_at'] as String),
+          );
+        final paid = payments.where((p) => p['status'] == 'succeeded');
+        final shownPayment = paid.isNotEmpty
+            ? paid.first
+            : (payments.isEmpty ? null : payments.first);
+
+        DateTime? time(Object? value) =>
+            value is String ? DateTime.tryParse(value)?.toLocal() : null;
+        String clock(Object? value) => value.toString().substring(0, 5);
+        final payBy = time(row['payment_expires_at']);
+
+        // The scheduled job marks unpaid orders expired within a minute;
+        // show them as expired as soon as the deadline passes.
+        final status = switch (row['status']) {
+          'confirmed' => OrderHistoryStatus.confirmed,
+          'cancelled' => OrderHistoryStatus.cancelled,
+          'expired' => OrderHistoryStatus.expired,
+          _ when payBy != null && !now.isBefore(payBy) =>
+            OrderHistoryStatus.expired,
+          _ => OrderHistoryStatus.awaitingPayment,
+        };
+
+        orders.add(
+          OrderHistoryEntry(
+            id: row['id'] as String,
+            orderNumber: row['order_number'] as String,
+            vendorId: row['vendor_id'] as String,
+            menuId: row['menu_id'] as String,
+            orderOpeningAt: time(menu['order_opening_at']) ?? now,
+            orderClosingAt: time(menu['order_closing_at']) ?? now,
+            vendorName:
+                (menu['vendor'] as Map?)?['business_name'] as String? ??
+                'Vendor',
+            session: session,
+            menuDate: DateTime.parse(menu['menu_date'] as String),
+            deliveryTimeRange:
+                '${clock(menu['delivery_start_time'])} – '
+                '${clock(menu['delivery_end_time'])}',
+            status: status,
+            lines: _linesFrom(row['items']),
+            totalCents: ((row['total_amount'] as num) * 100).round(),
+            blockNumber: row['block_number'] as String,
+            deliveryNote: row['delivery_note'] as String?,
+            placedAt: time(row['created_at']) ?? now,
+            payBy: payBy,
+            paymentMethod: PaymentMethodOption.fromDb(
+              shownPayment?['method'] as String?,
+            ),
+            paidAt: paid.isEmpty ? null : time(paid.first['paid_at']),
+            cancellationReason: row['cancellation_reason'] as String?,
+          ),
+        );
+      }
+      return orders;
+    } catch (error) {
+      debugPrint('OrderRepository: $error');
+      throw OrderFailure(
+        kDebugMode
+            ? 'Could not load your orders. Please try again.\n[$error]'
+            : 'Could not load your orders. Please try again.',
+      );
+    }
+  }
+
+  /// Saved `order_items` (with their `order_item_options`) as lines, in the
+  /// order they were bought.
+  static List<CartLine> _linesFrom(dynamic rows) {
+    final items = [
+      for (final item in rows as List<dynamic>? ?? [])
+        Map<String, dynamic>.from(item as Map),
+    ]..sort(
+        (a, b) =>
+            (a['created_at'] as String).compareTo(b['created_at'] as String),
+      );
+    return [
+      for (final item in items) _lineFrom(item),
+    ];
+  }
+
+  static CartLine _lineFrom(Map<String, dynamic> item) {
+    final options = [
+      for (final option in item['options'] as List<dynamic>? ?? [])
+        Map<String, dynamic>.from(option as Map),
+    ];
+    final optionsTotal = options.fold<double>(
+      0,
+      (sum, o) => sum + (o['additional_price'] as num).toDouble(),
+    );
+    return CartLine(
+      id: item['id'] as String,
+      quantity: (item['quantity'] as num).toInt(),
+      item: MenuItem(
+        id: item['food_item_id'] as String? ?? '',
+        vendorId: '',
+        sessionIds: const [],
+        name: item['food_name'] as String,
+        description: '',
+        // unit_price already includes the options' prices.
+        price: (item['unit_price'] as num).toDouble() - optionsTotal,
+        category: '',
+      ),
+      options: [
+        for (final option in options)
+          CartLineOption(
+            groupId: '',
+            groupTitle: option['group_name'] as String? ?? '',
+            optionId: option['option_id'] as String? ?? '',
+            optionName: option['option_name'] as String,
+            priceDelta: (option['additional_price'] as num).toDouble(),
+          ),
+      ],
+    );
   }
 }
