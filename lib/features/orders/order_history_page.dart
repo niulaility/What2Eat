@@ -1,169 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-import '../student/data/customer_discovery_repository.dart';
-import '../student/models/customer_discovery_models.dart';
+import '../messaging/messaging_pages.dart';
 import '../student/theme/what2eat_theme.dart';
+import 'data/order_repository.dart';
 import 'models/cart_models.dart';
+import 'models/order_history_models.dart';
+import 'payment_page.dart';
 import 'widgets/order_widgets.dart';
 
-// Interface design for the customer's order history. Statuses and fields
-// follow the orders table (W2E-63); the data below is sample data until the
-// screen is connected to Supabase.
-
-/// Customer-facing name and colours of each order status.
-enum OrderHistoryStatus {
-  awaitingPayment('Awaiting payment'),
-  confirmed('Confirmed'),
-  cancelled('Cancelled'),
-  expired('Expired');
-
-  const OrderHistoryStatus(this.label);
-  final String label;
-
-  ({Color background, Color foreground}) get colors => switch (this) {
-    awaitingPayment => (
-      background: const Color(0xFFFFF0C0),
-      foreground: const Color(0xFF765D12),
-    ),
-    confirmed => (
-      background: What2EatTheme.softSurfaceAlt,
-      foreground: What2EatTheme.forestGreen,
-    ),
-    cancelled => (
-      background: const Color(0xFFFCEAE7),
-      foreground: const Color(0xFFA3342D),
-    ),
-    expired => (
-      background: const Color(0xFFF1F1EF),
-      foreground: What2EatTheme.mutedText,
-    ),
-  };
-}
-
-class OrderHistoryEntry {
-  const OrderHistoryEntry({
-    required this.orderNumber,
-    required this.vendorName,
-    required this.session,
-    required this.menuDate,
-    required this.status,
-    required this.lines,
-    required this.blockNumber,
-    required this.placedAt,
-    this.deliveryNote,
-    this.paymentMethod,
-    this.paidAt,
-    this.payBy,
-    this.cancellationReason,
-  });
-
-  final String orderNumber, vendorName, blockNumber;
-  final MealSession session;
-  final DateTime menuDate, placedAt;
-  final OrderHistoryStatus status;
-  final List<CartLine> lines;
-  final String? deliveryNote, cancellationReason;
-  final PaymentMethodOption? paymentMethod;
-  final DateTime? paidAt, payBy;
-
-  int get itemCount => lines.fold(0, (sum, l) => sum + l.quantity);
-  int get totalCents => lines.fold(0, (sum, l) => sum + l.lineTotalCents);
-}
-
-CartLine _line(
-  String name,
-  double price, {
-  int quantity = 1,
-  List<String> options = const [],
-}) => CartLine(
-  id: name,
-  item: MenuItem(
-    id: name,
-    vendorId: 'sample',
-    sessionIds: const [],
-    name: name,
-    description: '',
-    price: price,
-    category: '',
-  ),
-  options: [
-    for (final option in options)
-      CartLineOption(
-        groupId: option,
-        groupTitle: '',
-        optionId: option,
-        optionName: option,
-        priceDelta: 0,
-      ),
-  ],
-  quantity: quantity,
-);
-
-/// Newest first.
-final sampleOrderHistory = [
-  OrderHistoryEntry(
-    orderNumber: 'W2E-104590',
-    vendorName: 'Mama Siti Kitchen',
-    session: CustomerDiscoveryRepository.lunchSession,
-    menuDate: DateTime(2026, 12, 22),
-    status: OrderHistoryStatus.awaitingPayment,
-    lines: [
-      _line('Nasi Lemak Ayam', 8.5, options: ['Extra sambal']),
-      _line('Teh O Ais', 2.5),
-    ],
-    blockNumber: 'KTDI M23',
-    placedAt: DateTime(2026, 12, 21, 21, 40),
-    payBy: DateTime(2026, 12, 21, 21, 55),
-  ),
-  OrderHistoryEntry(
-    orderNumber: 'W2E-104582',
-    vendorName: 'Mama Siti Kitchen',
-    session: CustomerDiscoveryRepository.lunchSession,
-    menuDate: DateTime(2026, 12, 21),
-    status: OrderHistoryStatus.confirmed,
-    lines: [
-      _line('Nasi Lemak Ayam', 8.5),
-      _line('Teh Tarik', 2.0, quantity: 2, options: ['Less sugar']),
-    ],
-    blockNumber: 'KTDI M23',
-    deliveryNote: 'Leave at the guard house.',
-    placedAt: DateTime(2026, 12, 21, 9, 10),
-    paymentMethod: PaymentMethodOption.onlineBanking,
-    paidAt: DateTime(2026, 12, 21, 9, 12),
-  ),
-  OrderHistoryEntry(
-    orderNumber: 'W2E-104561',
-    vendorName: 'Dapur Kak Yah',
-    session: CustomerDiscoveryRepository.breakfastSession,
-    menuDate: DateTime(2026, 12, 21),
-    status: OrderHistoryStatus.cancelled,
-    lines: [
-      _line('Roti Canai', 1.5, quantity: 3, options: ['Dhal']),
-    ],
-    blockNumber: 'KTDI M23',
-    placedAt: DateTime(2026, 12, 20, 20, 5),
-    paymentMethod: PaymentMethodOption.ewallet,
-    paidAt: DateTime(2026, 12, 20, 20, 6),
-    cancellationReason: 'The vendor ran out of stock.',
-  ),
-  OrderHistoryEntry(
-    orderNumber: 'W2E-104540',
-    vendorName: 'Laksa Demo House',
-    session: CustomerDiscoveryRepository.dinnerSession,
-    menuDate: DateTime(2026, 12, 19),
-    status: OrderHistoryStatus.expired,
-    lines: [_line('Laksa Johor', 9.0)],
-    blockNumber: 'KTDI M23',
-    placedAt: DateTime(2026, 12, 19, 16, 30),
-    payBy: DateTime(2026, 12, 19, 16, 45),
-  ),
-];
+export 'models/order_history_models.dart';
 
 /// The customer's orders, newest first, filterable by status.
 class OrderHistoryPage extends StatefulWidget {
   const OrderHistoryPage({super.key, this.orders});
 
-  /// Defaults to sample data until order history is connected.
+  /// Shown instead of loading from the database (for tests).
   final List<OrderHistoryEntry>? orders;
 
   @override
@@ -171,29 +24,86 @@ class OrderHistoryPage extends StatefulWidget {
 }
 
 class _OrderHistoryPageState extends State<OrderHistoryPage> {
+  final _repository = OrderRepository();
   OrderHistoryStatus? _status;
+
+  /// The customer's orders as last read from the database.
+  late List<OrderHistoryEntry>? _orders = widget.orders;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.orders == null) _load();
+  }
+
+  /// Reads the signed-in customer's orders from the database.
+  Future<void> _load() async {
+    if (widget.orders != null) return;
+    try {
+      final orders = await _repository.loadOrderHistory();
+      if (!mounted) return;
+      setState(() {
+        _orders = orders;
+        _error = null;
+      });
+    } on OrderFailure catch (failure) {
+      if (!mounted) return;
+      setState(() => _error = failure.message);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final orders = widget.orders ?? sampleOrderHistory;
+    final orders = _orders;
+    if (orders == null) {
+      return Scaffold(
+        backgroundColor: What2EatTheme.creamBackground,
+        appBar: _appBar(),
+        body: Center(
+          child: _error == null
+              ? const CircularProgressIndicator(
+                  color: What2EatTheme.forestGreen,
+                )
+              : Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: What2EatTheme.mutedText),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: () {
+                          setState(() => _error = null);
+                          _load();
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: What2EatTheme.forestGreen,
+                        ),
+                        child: const Text('Try again'),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+      );
+    }
     final shown = orders
         .where((o) => _status == null || o.status == _status)
         .toList();
     return Scaffold(
       backgroundColor: What2EatTheme.creamBackground,
-      appBar: AppBar(
-        backgroundColor: What2EatTheme.creamBackground,
-        surfaceTintColor: Colors.transparent,
-        title: const Text(
-          'My orders',
-          style: TextStyle(
-            fontWeight: FontWeight.w700,
-            color: What2EatTheme.darkGreenText,
-          ),
-        ),
-      ),
-      body: ListView(
+      appBar: _appBar(),
+      body: RefreshIndicator(
+        color: What2EatTheme.forestGreen,
+        onRefresh: _load,
+        child: ListView(
         key: const ValueKey('order-history'),
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           SingleChildScrollView(
@@ -242,22 +152,38 @@ class _OrderHistoryPageState extends State<OrderHistoryPage> {
                 ],
               ),
             ),
-          for (final order in shown) _OrderCard(order: order),
-          const SizedBox(height: 8),
-          const Text(
-            'Sample orders · Your real orders will appear here once '
-            'ordering is connected.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.4,
-              color: What2EatTheme.subtleText,
-            ),
-          ),
+          for (final order in shown)
+            _OrderCard(order: order, onOpen: () => _open(order)),
         ],
+      ),
       ),
     );
   }
+
+  /// Orders awaiting payment open the payment page; the others show their
+  /// details. The list is read again afterwards (the order may now be paid).
+  Future<void> _open(OrderHistoryEntry order) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => order.status == OrderHistoryStatus.awaitingPayment
+            ? PaymentPage(order: order.toPlacedOrder())
+            : OrderDetailsPage(order: order),
+      ),
+    );
+    if (mounted) unawaited(_load());
+  }
+
+  PreferredSizeWidget _appBar() => AppBar(
+    backgroundColor: What2EatTheme.creamBackground,
+    surfaceTintColor: Colors.transparent,
+    title: const Text(
+      'My orders',
+      style: TextStyle(
+        fontWeight: FontWeight.w700,
+        color: What2EatTheme.darkGreenText,
+      ),
+    ),
+  );
 }
 
 class _StatusBadge extends StatelessWidget {
@@ -283,13 +209,17 @@ class _StatusBadge extends StatelessWidget {
 }
 
 class _OrderCard extends StatelessWidget {
-  const _OrderCard({required this.order});
+  const _OrderCard({required this.order, required this.onOpen});
   final OrderHistoryEntry order;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
-    child: Material(
+    // Expired orders were never placed: the whole card is faded.
+    child: Opacity(
+      opacity: order.status == OrderHistoryStatus.expired ? 0.5 : 1,
+      child: Material(
       key: ValueKey('order-${order.orderNumber}'),
       color: Colors.white,
       shape: RoundedRectangleBorder(
@@ -298,9 +228,7 @@ class _OrderCard extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => OrderDetailsPage(order: order)),
-        ),
+        onTap: onOpen,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
@@ -366,7 +294,7 @@ class _OrderCard extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          formatRm(order.totalCents),
+                          formatRm(order.orderValueCents),
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -384,14 +312,87 @@ class _OrderCard extends StatelessWidget {
           ),
         ),
       ),
+      ),
     ),
   );
 }
 
 /// Everything about one past or current order.
-class OrderDetailsPage extends StatelessWidget {
+class OrderDetailsPage extends StatefulWidget {
   const OrderDetailsPage({super.key, required this.order});
   final OrderHistoryEntry order;
+
+  @override
+  State<OrderDetailsPage> createState() => _OrderDetailsPageState();
+}
+
+class _OrderDetailsPageState extends State<OrderDetailsPage> {
+  final _repository = OrderRepository();
+  bool _cancelling = false;
+
+  OrderHistoryEntry get order => widget.order;
+
+  /// Confirmed orders can be cancelled until ordering closes.
+  bool get _canCancel =>
+      order.status == OrderHistoryStatus.confirmed &&
+      DateTime.now().isBefore(order.orderClosingAt);
+
+  /// Asks the customer to confirm, then cancels with cancel_order(). The
+  /// customer gets a voucher for the same vendor instead of a refund.
+  Future<void> _cancel() async {
+    if (_cancelling) return;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Cancel this order?'),
+        content: Text(
+          'You will not receive a refund. Instead, you will get a '
+          '${formatRm(order.orderValueCents)} voucher to use on your next order '
+          'from ${order.vendorName} only.',
+          style: const TextStyle(height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('cancel-order-keep'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep order'),
+          ),
+          FilledButton(
+            key: const ValueKey('cancel-order-proceed'),
+            onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFA3342D),
+            ),
+            child: const Text('Proceed'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+
+    setState(() => _cancelling = true);
+    try {
+      await _repository.cancelOrder(order.id);
+    } on OrderFailure catch (failure) {
+      if (!mounted) return;
+      setState(() => _cancelling = false);
+      _showMessage(failure.message);
+      return;
+    }
+    if (!mounted) return;
+    _showMessage(
+      'Order cancelled. A ${formatRm(order.orderValueCents)} voucher for '
+      '${order.vendorName} has been added to your account.',
+    );
+    // Back to My orders, which reloads the list.
+    Navigator.of(context).pop();
+  }
+
+  void _showMessage(String message) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(behavior: SnackBarBehavior.floating, content: Text(message)),
+    );
 
   @override
   Widget build(BuildContext context) {
@@ -405,9 +406,12 @@ class OrderDetailsPage extends StatelessWidget {
       OrderHistoryStatus.confirmed =>
         'Paid. The vendor is preparing your order for '
             '${order.session.name.toLowerCase()} '
-            '(${order.session.timeRange}).',
+            '(${order.deliveryTimeRange}).',
       OrderHistoryStatus.cancelled =>
-        order.cancellationReason ?? 'This order was cancelled.',
+        order.cancellationReason ??
+            'This order was cancelled. A ${formatRm(order.orderValueCents)} '
+                'voucher for ${order.vendorName} was given instead of a '
+                'refund.',
       OrderHistoryStatus.expired =>
         'Payment was not completed in time, so this order was not placed.',
     };
@@ -456,7 +460,7 @@ class OrderDetailsPage extends StatelessWidget {
                   'Menu',
                   '${order.session.name} · ${formatMenuDate(order.menuDate)}',
                 ),
-                _Detail('Delivery time', order.session.timeRange),
+                _Detail('Delivery time', order.deliveryTimeRange),
                 _Detail('Deliver to', order.blockNumber),
                 if (order.deliveryNote != null)
                   _Detail('Note', order.deliveryNote!),
@@ -468,6 +472,8 @@ class OrderDetailsPage extends StatelessWidget {
             child: OrderLinesSummary(
               lines: order.lines,
               totalCents: order.totalCents,
+              voucherCents: order.voucherCents,
+              totalLabel: order.voucherCents > 0 ? 'Paid online' : 'Total',
             ),
           ),
           OrderSectionCard(
@@ -481,11 +487,22 @@ class OrderDetailsPage extends StatelessWidget {
                       '${formatClock(order.placedAt)}',
                 ),
                 if (order.paymentMethod != null)
-                  _Detail('Method', order.paymentMethod!.label),
+                  _Detail('Method', order.paymentMethod!.label)
+                else if (order.voucherCents > 0 &&
+                    order.status != OrderHistoryStatus.awaitingPayment)
+                  const _Detail('Method', 'Voucher'),
+                if (order.voucherCents > 0)
+                  _Detail('Voucher used', formatRm(order.voucherCents)),
                 _Detail(
                   'Paid',
                   order.paidAt == null
-                      ? 'Not paid'
+                      ? (order.voucherCents > 0 &&
+                                order.totalCents == 0 &&
+                                order.status !=
+                                    OrderHistoryStatus.awaitingPayment &&
+                                order.status != OrderHistoryStatus.expired
+                            ? 'Paid by voucher'
+                            : 'Not paid')
                       : '${formatMenuDate(order.paidAt!)}, '
                             '${formatClock(order.paidAt!)}',
                 ),
@@ -493,6 +510,57 @@ class OrderDetailsPage extends StatelessWidget {
             ),
           ),
         ],
+      ),
+      // Always at the bottom: message the vendor about this order, with
+      // Cancel order above it while the order can still be cancelled.
+      bottomNavigationBar: Container(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: What2EatTheme.border)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_canCancel) ...[
+                // Same style as Message vendor, in red.
+                FilledButton.icon(
+                  key: const ValueKey('cancel-order'),
+                  onPressed: _cancelling ? null : _cancel,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFA3342D),
+                    foregroundColor: What2EatTheme.creamBackground,
+                    disabledBackgroundColor: const Color(0xFFA3342D),
+                    disabledForegroundColor: What2EatTheme.creamBackground,
+                    minimumSize: const Size(0, 48),
+                  ),
+                  icon: _cancelling
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: What2EatTheme.creamBackground,
+                          ),
+                        )
+                      : const Icon(Icons.cancel_outlined),
+                  label: Text(
+                    'Cancel order (before '
+                    '${formatClock(order.orderClosingAt)}, '
+                    '${formatMenuDate(order.orderClosingAt)})',
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              MessageVendorButton(
+                vendorId: order.vendorId,
+                vendorName: order.vendorName,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

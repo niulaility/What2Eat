@@ -154,6 +154,7 @@ class _ConfirmationView extends StatelessWidget {
             child: OrderLinesSummary(
               lines: order.lines,
               totalCents: order.totalCents,
+              voucherCents: order.voucherCents,
               totalLabel: 'Total paid',
             ),
           ),
@@ -162,10 +163,19 @@ class _ConfirmationView extends StatelessWidget {
             child: Column(
               children: [
                 _DetailRow(
-                  icon: confirmed.paymentMethod.icon,
+                  icon:
+                      confirmed.paymentMethod?.icon ??
+                      Icons.confirmation_number_outlined,
                   label: 'Method',
-                  value: confirmed.paymentMethod.label,
+                  // No online payment when a voucher paid the whole order.
+                  value: confirmed.paymentMethod?.label ?? 'Voucher',
                 ),
+                if (order.voucherCents > 0 && confirmed.paymentMethod != null)
+                  _DetailRow(
+                    icon: Icons.confirmation_number_outlined,
+                    label: 'Voucher used',
+                    value: formatRm(order.voucherCents),
+                  ),
                 _DetailRow(
                   icon: Icons.check_circle_outline,
                   label: 'Status',
@@ -356,7 +366,8 @@ class _CancellationNotice extends StatelessWidget {
         Expanded(
           child: Text(
             'You can cancel this order until ordering closes at '
-            '${formatClock(closingAt)}. Cancelled orders are fully refunded.',
+            '${formatClock(closingAt)}. Cancelled orders get a voucher for the '
+            'same amount to use at this vendor, instead of a refund.',
             style: const TextStyle(
               fontSize: 13,
               height: 1.4,

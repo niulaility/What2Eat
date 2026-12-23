@@ -300,6 +300,7 @@ class CartRepository {
     required String menuId,
     required String blockNumber,
     String? deliveryNote,
+    String? voucherId,
   }) => _guard('Could not place your order. Please try again.', () async {
     final cart = await _db
         .from('carts')
@@ -314,6 +315,7 @@ class CartRepository {
         'p_cart_id': cart['id'],
         'p_block_number': blockNumber,
         'p_delivery_note': deliveryNote,
+        'p_voucher_id': voucherId,
       },
     );
     if (order is! Map) {

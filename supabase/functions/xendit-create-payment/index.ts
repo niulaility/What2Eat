@@ -182,7 +182,7 @@ Deno.serve(async (request: Request) => {
  * that isn't enabled on the account, or an expiry it doesn't accept), tries
  * once more without the channel list and expiry, so the customer can still
  * pay. A late payment is still handled: complete_payment() confirms it while
- * the menu is open, or refunds it.
+ * the menu is open, or gives a voucher instead.
  */
 async function createWithFallback(session: Record<string, unknown>): Promise<XenditSession> {
   try {
