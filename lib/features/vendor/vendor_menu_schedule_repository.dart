@@ -56,6 +56,9 @@ class VendorMenuScheduleRepository {
       rethrow;
     } on PostgrestException catch (error) {
       throw VendorMenuScheduleFailure(switch (error.code) {
+        // Rules for published menus (guard_published_menu_update) explain
+        // themselves.
+        '22023' || 'P0001' => error.message.trim(),
         '23505' => 'A menu already exists for this date and meal session.',
         '23514' => 'Check the ordering and delivery times.',
         '42501' => 'An active vendor account is required.',
@@ -157,6 +160,111 @@ class VendorMenuScheduleRepository {
       'This menu changed before publishing. Reload menus and try again.',
     );
   });
+
+  /// Saves changes to a published menu. Its date and meal session never
+  /// change. Before ordering opens, the schedule and food items can change;
+  /// while ordering is open, the closing time, the delivery times and item
+  /// availability. The database enforces the same rules.
+  Future<VendorMenu> savePublishedMenu(VendorMenu menu) =>
+      _withVendor((db, vendorId) async {
+        final current = await _readMenu(db, vendorId, menu.id);
+        if (current == null || !current.isPublished) {
+          throw const VendorMenuScheduleFailure(
+            'This menu is no longer available. Reload your menus.',
+          );
+        }
+        final now = DateTime.now();
+        if (!now.isBefore(current.closingAt)) {
+          throw const VendorMenuScheduleFailure(
+            'Ordering for this menu has closed, so it can no longer be changed.',
+          );
+        }
+        final active = !now.isBefore(current.openingAt);
+        if (menu.foodIds.isEmpty) {
+          throw const VendorMenuScheduleFailure(
+            'Select at least one food item.',
+          );
+        }
+        // While active, items can't be added or removed.
+        final selected = active
+            ? current.foodIds.toSet()
+            : menu.foodIds.toSet();
+        await _validateOwnedFoods(db, vendorId, selected);
+
+        // Date and session never change; the opening time is fixed once
+        // ordering has opened.
+        final schedule = Map.of(_scheduleValues(menu))
+          ..remove('menu_date')
+          ..remove('meal_session');
+        if (active) schedule.remove('order_opening_at');
+        final updated = await db
+            .from('menus')
+            .update(schedule)
+            .eq('id', menu.id)
+            .eq('vendor_id', vendorId)
+            .eq('is_published', true)
+            .select('id')
+            .timeout(_timeout);
+        if (updated.isEmpty) {
+          throw const VendorMenuScheduleFailure(
+            'This menu is no longer available. Reload your menus.',
+          );
+        }
+        final unavailable = menu.unavailableFoodIds
+            .where(selected.contains)
+            .toSet();
+        if (active) {
+          // Only availability changes. Plain updates: an upsert would be
+          // checked against the insert rule, which closes once ordering opens.
+          final wasUnavailable = current.unavailableFoodIds.toSet();
+          for (final foodId in selected) {
+            final soldOut = unavailable.contains(foodId);
+            if (soldOut == wasUnavailable.contains(foodId)) continue;
+            await db
+                .from('menu_items')
+                .update({'is_available': !soldOut})
+                .eq('menu_id', menu.id)
+                .eq('food_item_id', foodId)
+                .timeout(_timeout);
+          }
+        } else {
+          await _saveFoodAssignments(
+            db,
+            menu.copyWith(unavailableFoodIds: unavailable.toList()),
+            selected,
+          );
+        }
+        final saved = await _readMenu(db, vendorId, menu.id);
+        if (saved == null) {
+          throw const VendorMenuScheduleFailure(
+            'This menu is no longer available. Reload your menus.',
+          );
+        }
+        return saved;
+      });
+
+  /// Ends ordering for an active published menu now. Customers who already
+  /// ordered keep their orders.
+  Future<VendorMenu> closeOrdersNow(String menuId) =>
+      _withVendor((db, vendorId) async {
+        final closed = await db
+            .from('menus')
+            .update({
+              'order_closing_at': DateTime.now().toUtc().toIso8601String(),
+            })
+            .eq('id', menuId)
+            .eq('vendor_id', vendorId)
+            .eq('is_published', true)
+            .select(_menuColumns)
+            .maybeSingle()
+            .timeout(_timeout);
+        if (closed == null) {
+          throw const VendorMenuScheduleFailure(
+            'This menu is no longer available. Reload your menus.',
+          );
+        }
+        return _menuFromRow(closed);
+      });
 
   Future<VendorMenu?> _readMenu(
     SupabaseClient db,

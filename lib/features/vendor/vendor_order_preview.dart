@@ -98,7 +98,9 @@ class VendorOrderPreview implements VendorOrderDataSource {
   final _read = <String>{};
   final _listeners = <void Function(String?)>{};
   VendorBankDetails _bank = (
-    bank: 'Sample Bank',
+    bank: 'Maybank',
+    bankCode: 'MY_MAYBANK',
+    accountType: 'business',
     holder: 'Sample Kitchen',
     number: '0000123456',
   );

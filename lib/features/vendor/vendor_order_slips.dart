@@ -229,6 +229,8 @@ pw.Widget _receipt(
           ),
         ),
       ),
+      pw.SizedBox(height: 4),
+      pw.Text('FOR: ${order.customerName}', style: bold),
       if (order.note?.trim().isNotEmpty == true) ...[
         pw.SizedBox(height: 4),
         pw.Text('NOTE: ${order.note!.trim()}', style: bold),
@@ -251,7 +253,7 @@ pw.Widget _receipt(
           pw.Padding(
             padding: const pw.EdgeInsets.only(left: 20),
             child: pw.Text(
-              '+ ${option.group}: ${option.name}',
+              '+ ${option.name}',
               style: const pw.TextStyle(fontSize: 9),
             ),
           ),
@@ -325,6 +327,16 @@ List<pw.Widget> _slipLines(
       ),
     ],
   ),
+  pw.Padding(
+    padding: const pw.EdgeInsets.only(top: 4),
+    child: pw.Text(
+      'For ${order.customerName}',
+      style: pw.TextStyle(
+        fontSize: large ? 13 : 11,
+        fontWeight: pw.FontWeight.bold,
+      ),
+    ),
+  ),
   if (order.note?.trim().isNotEmpty == true)
     pw.Padding(
       padding: const pw.EdgeInsets.only(top: 4),
@@ -367,7 +379,7 @@ List<pw.Widget> _slipLines(
       pw.Padding(
         padding: pw.EdgeInsets.only(left: large ? 34 : 28),
         child: pw.Text(
-          '${option.group}: ${option.name}',
+          option.name,
           style: pw.TextStyle(fontSize: large ? 11 : 10),
         ),
       ),

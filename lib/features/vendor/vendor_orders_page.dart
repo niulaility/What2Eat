@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../shared/widgets/dashboard_backdrop.dart';
+import '../messaging/messaging_pages.dart';
 import 'vendor_order_slips.dart';
 import 'vendor_orders_repository.dart';
 import 'vendor_ui.dart';
@@ -51,6 +52,7 @@ class VendorOrderRow extends StatelessWidget {
       ),
     ),
     subtitle: Text(
+      '${order.customerName}\n'
       '${vendorDateTime(order.cancelledAt ?? order.placedAt)} · '
       '${vendorOrderMoney(order.total)}',
       style: vendorText(13, color: VendorColors.muted),
@@ -392,6 +394,10 @@ class _OrderDetailsPageState extends State<_OrderDetailsPage> {
                     order.number,
                     style: vendorText(24, weight: FontWeight.w700),
                   ),
+                  Text(
+                    order.customerName,
+                    style: vendorText(16, weight: FontWeight.w600),
+                  ),
                   Text(vendorOrderMenuLabel(order.menu), style: vendorText(15)),
                   const SizedBox(height: 8),
                   Text(
@@ -435,7 +441,7 @@ class _OrderDetailsPageState extends State<_OrderDetailsPage> {
                               item.options
                                   .map(
                                     (option) =>
-                                        '${option.group} · ${option.name}',
+                                        option.name,
                                   )
                                   .join('\n'),
                             ),
@@ -446,8 +452,22 @@ class _OrderDetailsPageState extends State<_OrderDetailsPage> {
                     'Total ${vendorOrderMoney(order.total)}',
                     style: vendorText(17, weight: FontWeight.w600),
                   ),
+                  if (order.voucherAmount > 0) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '${vendorOrderMoney(order.voucherAmount)} paid by voucher',
+                      style: vendorText(13, color: VendorColors.muted),
+                    ),
+                  ],
                 ],
               ),
+            ),
+            // Lets the vendor reach the customer about this order, e.g. when
+            // an item runs out or delivery is late.
+            const SizedBox(height: 16),
+            MessageCustomerButton(
+              orderId: order.id,
+              customerName: order.customerName,
             ),
             // Print just this order, e.g. to replace a lost or late slip.
             // Cancelled orders are not prepared, so they have no slip.
@@ -590,7 +610,7 @@ class _PreparationPageState extends State<_PreparationPage> {
                             Padding(
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
-                                '${option.value} × ${option.key.group} · ${option.key.name}',
+                                '${option.value} × ${option.key.name}',
                                 style: vendorText(
                                   14,
                                   color: VendorColors.muted,

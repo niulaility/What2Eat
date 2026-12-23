@@ -166,6 +166,8 @@ void main() {
       expect(await sample.hasUnreadNotifications(), false);
       const bank = (
         bank: 'Example Bank',
+        bankCode: 'MY_MAYBANK',
+        accountType: 'individual',
         holder: 'Demo Vendor',
         number: '000111222',
       );
@@ -463,6 +465,8 @@ void main() {
       expect(result.single.cancelled, true);
       await repository.saveBankDetails((
         bank: 'Test Bank',
+        bankCode: 'MY_MAYBANK',
+        accountType: 'individual',
         holder: 'Test Account',
         number: '000123456',
       ));

@@ -74,6 +74,40 @@ export function cancelSession(sessionId: string): Promise<XenditSession> {
   }) as Promise<XenditSession>;
 }
 
+// ------------------------------------------------------------------------------
+// Payouts v2: send money to a vendor's bank account.
+// Channel codes (e.g. MY_MAYBANK) come from GET /payouts_channels?currency=MYR.
+// ------------------------------------------------------------------------------
+
+export type XenditPayout = {
+  id: string;
+  reference_id: string;
+  status: 'ACCEPTED' | 'REQUESTED' | 'FAILED' | 'SUCCEEDED' | 'CANCELLED' | 'REVERSED' | string;
+  amount: number;
+  currency: string;
+  channel_code: string;
+  failure_code?: string | null;
+};
+
+/**
+ * Creates a payout. [idempotencyKey] makes a repeated request return the
+ * first payout instead of sending the money twice.
+ */
+export function createPayout(
+  body: Record<string, unknown>,
+  idempotencyKey: string,
+): Promise<XenditPayout> {
+  return call('/v2/payouts', {
+    method: 'POST',
+    headers: { 'Idempotency-key': idempotencyKey },
+    body: JSON.stringify(body),
+  }) as Promise<XenditPayout>;
+}
+
+export function getPayout(payoutId: string): Promise<XenditPayout> {
+  return call(`/v2/payouts/${encodeURIComponent(payoutId)}`) as Promise<XenditPayout>;
+}
+
 /** Compares two secrets without leaking their length or content by timing. */
 export function sameSecret(a: string, b: string): boolean {
   const encoder = new TextEncoder();

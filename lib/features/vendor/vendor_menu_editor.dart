@@ -5,6 +5,29 @@ import 'vendor_ui.dart';
 import 'vendor_menu_food_selection_page.dart';
 import 'vendor_menu_schedule_repository.dart';
 
+/// What can be edited, by menu state (also enforced by the database).
+enum VendorMenuEditMode {
+  /// New menu or draft: everything.
+  draft,
+
+  /// Published, ordering not open yet: everything except date and session.
+  upcoming,
+
+  /// Published, ordering open: closing time, delivery times, availability.
+  /// The opening time and the menu's food items are fixed.
+  active,
+
+  /// Published, ordering closed: nothing.
+  closed;
+
+  static VendorMenuEditMode of(VendorMenu? menu, DateTime now) {
+    if (menu == null || !menu.isPublished) return draft;
+    if (!now.isBefore(menu.closingAt)) return closed;
+    if (!now.isBefore(menu.openingAt)) return active;
+    return upcoming;
+  }
+}
+
 class VendorMenuEditor extends StatefulWidget {
   const VendorMenuEditor({
     super.key,
@@ -30,6 +53,13 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
     ...?widget.menu?.unavailableFoodIds,
   };
   String? _error;
+  late final VendorMenuEditMode _mode = VendorMenuEditMode.of(
+    widget.menu,
+    DateTime.now(),
+  );
+  bool get _published => _mode != VendorMenuEditMode.draft;
+  bool get _active => _mode == VendorMenuEditMode.active;
+  bool get _closed => _mode == VendorMenuEditMode.closed;
   late final String _draftId =
       widget.menu?.id ??
       (widget.scheduleRepository == null
@@ -104,6 +134,16 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
   }
 
   Future<void> _next() async {
+    if (_closed) return;
+    final original = widget.menu;
+    if (_active && original != null && !_closing.isAfter(DateTime.now())) {
+      setState(
+        () => _error =
+            'Choose a closing time later than now. To stop orders right '
+            'away, use Close Order on the menu.',
+      );
+      return;
+    }
     final draft = VendorMenu(
       id: _draftId,
       date: _date,
@@ -130,6 +170,7 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
             unavailableSelection: _unavailableFoods,
             scheduleRepository: widget.scheduleRepository,
             isNewMenu: widget.menu == null,
+            lockSelection: _active,
           ),
         ),
       ),
@@ -137,16 +178,18 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
     if (mounted && saved == true) Navigator.pop(context);
   }
 
+  /// [locked] fields show a lock and can't be tapped.
   Widget _dateField(
     String label,
     String value,
     VoidCallback onTap, {
     Key? key,
+    bool locked = false,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 14),
     child: OutlinedButton(
       key: key,
-      onPressed: onTap,
+      onPressed: locked ? null : onTap,
       style: OutlinedButton.styleFrom(
         foregroundColor: VendorColors.ink,
         padding: const EdgeInsets.all(16),
@@ -166,7 +209,7 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
               ],
             ),
           ),
-          const Icon(Icons.edit_outlined, size: 18),
+          Icon(locked ? Icons.lock_outline : Icons.edit_outlined, size: 18),
         ],
       ),
     ),
@@ -193,12 +236,38 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
                 style: vendorText(20, weight: FontWeight.w600),
               ),
               const SizedBox(height: 20),
-              _dateField('Menu date', vendorDate(_date), () async {
-                final date = await _pickDate(_date);
-                if (mounted && date != null) setState(() => _date = date);
-              }, key: const ValueKey('menu-date')),
+              if (_published)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: Text(
+                    switch (_mode) {
+                      VendorMenuEditMode.upcoming =>
+                        'This menu is published. Its date and meal session '
+                            "can't be changed.",
+                      VendorMenuEditMode.active =>
+                        'Ordering is open. You can change the closing time '
+                            'and delivery times, and mark items sold out or '
+                            'available.',
+                      _ =>
+                        "Ordering has closed. This menu can't be changed.",
+                    },
+                    key: const ValueKey('menu-edit-rules'),
+                    style: vendorText(14, color: VendorColors.muted),
+                  ),
+                ),
+              _dateField(
+                'Menu date',
+                vendorDate(_date),
+                () async {
+                  final date = await _pickDate(_date);
+                  if (mounted && date != null) setState(() => _date = date);
+                },
+                key: const ValueKey('menu-date'),
+                locked: _published,
+              ),
               DropdownMenu<VendorMealSession>(
                 key: const ValueKey('menu-session'),
+                enabled: !_published,
                 initialSelection: _session,
                 expandedInsets: EdgeInsets.zero,
                 requestFocusOnTap: false,
@@ -243,12 +312,14 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
                 vendorDateTime(_opening),
                 () => _pickWindow(true),
                 key: const ValueKey('menu-opens'),
+                locked: _active || _closed,
               ),
               _dateField(
                 'Ordering closes',
                 vendorDateTime(_closing),
                 () => _pickWindow(false),
                 key: const ValueKey('menu-closes'),
+                locked: _closed,
               ),
               const SizedBox(height: 8),
               Text(
@@ -260,11 +331,13 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
                 'Delivery starts',
                 vendorTime(_deliveryStart),
                 () => _pickDelivery(true),
+                locked: _closed,
               ),
               _dateField(
                 'Delivery ends',
                 vendorTime(_deliveryEnd),
                 () => _pickDelivery(false),
+                locked: _closed,
               ),
               const SizedBox(height: 12),
               if (_error != null)
@@ -276,18 +349,20 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
                   ),
                 ),
               const SizedBox(height: 16),
-              FilledButton(
-                key: const ValueKey('menu-next'),
-                onPressed: _next,
-                child: const Text('Next'),
-              ),
-              VendorPreviewNote(
-                message: widget.scheduleRepository == null
-                    ? null
-                    : widget.menu?.isPublished == true
-                    ? 'Editing published menus is unavailable.'
-                    : 'Save draft stores the schedule and food choices in Supabase.',
-              ),
+              if (!_closed)
+                FilledButton(
+                  key: const ValueKey('menu-next'),
+                  onPressed: _next,
+                  child: const Text('Next'),
+                ),
+              if (widget.scheduleRepository == null)
+                const VendorPreviewNote()
+              else if (_published)
+                const VendorPreviewNote(
+                  message:
+                      'Changes to a published menu are visible to customers '
+                      'straight away.',
+                ),
             ],
           ),
         ),

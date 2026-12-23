@@ -13,6 +13,7 @@ class VendorMenuFoodSelectionPage extends StatefulWidget {
     this.unavailableSelection,
     this.scheduleRepository,
     this.isNewMenu = false,
+    this.lockSelection = false,
   });
 
   final VendorCatalog catalog;
@@ -22,6 +23,10 @@ class VendorMenuFoodSelectionPage extends StatefulWidget {
   final Set<String>? unavailableSelection;
   final VendorMenuScheduleRepository? scheduleRepository;
   final bool isNewMenu;
+
+  /// Ordering is open: items can't be added or removed, only marked sold out
+  /// or available.
+  final bool lockSelection;
 
   @override
   State<VendorMenuFoodSelectionPage> createState() =>
@@ -43,7 +48,7 @@ class _VendorMenuFoodSelectionPageState
     final repository = widget.scheduleRepository;
     if (repository != null) {
       if (widget.draft.isPublished) {
-        setState(() => _error = 'This menu is already published.');
+        await _savePublished(repository, selection, unavailable);
         return;
       }
       final draft = widget.draft.copyWith(
@@ -95,6 +100,35 @@ class _VendorMenuFoodSelectionPageState
       return;
     }
     Navigator.pop(context, true);
+  }
+
+  /// Saves changes to a published menu (schedule, items or availability,
+  /// depending on whether ordering has opened).
+  Future<void> _savePublished(
+    VendorMenuScheduleRepository repository,
+    List<String> selection,
+    List<String> unavailable,
+  ) async {
+    final menu = widget.draft.copyWith(
+      foodIds: selection,
+      unavailableFoodIds: unavailable,
+    );
+    final error = widget.catalog.validateMenu(menu);
+    setState(() => _error = error);
+    if (error != null) return;
+    setState(() => _saving = true);
+    try {
+      final saved = await repository.savePublishedMenu(menu);
+      if (!mounted) return;
+      widget.catalog.putMenu(saved);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Menu updated.')));
+      Navigator.pop(context, true);
+    } on VendorMenuScheduleFailure catch (failure) {
+      if (mounted) setState(() => _error = failure.message);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Widget _foodCard(VendorFood food) {
@@ -149,7 +183,7 @@ class _VendorMenuFoodSelectionPageState
                   ),
                 ],
               ),
-              onChanged: _saving
+              onChanged: _saving || widget.lockSelection
                   ? null
                   : (value) => setState(() {
                       if (value == true) {
@@ -222,7 +256,11 @@ class _VendorMenuFoodSelectionPageState
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Choose which items customers can order from this menu.',
+                  widget.lockSelection
+                      ? 'Ordering is open, so items can no longer be added or '
+                            'removed. You can still mark them sold out or '
+                            'available.'
+                      : 'Choose which items customers can order from this menu.',
                   style: vendorText(14, color: VendorColors.muted),
                 ),
                 const SizedBox(height: 16),
@@ -291,6 +329,15 @@ class _VendorMenuFoodSelectionPageState
                     ),
                   ),
                 const SizedBox(height: 12),
+                if (widget.draft.isPublished &&
+                    widget.scheduleRepository != null)
+                  FilledButton(
+                    key: const ValueKey('save-published-menu'),
+                    style: vendorActionStyle(),
+                    onPressed: _saving ? null : () => _save(publish: false),
+                    child: const Text('Save changes'),
+                  )
+                else
                 Row(
                   children: [
                     Expanded(
@@ -319,7 +366,8 @@ class _VendorMenuFoodSelectionPageState
                   message: widget.scheduleRepository == null
                       ? null
                       : widget.draft.isPublished
-                      ? 'Editing published menus is unavailable.'
+                      ? 'Changes to a published menu are visible to customers '
+                            'straight away.'
                       : 'Publish makes this menu visible to customers.',
                 ),
               ],

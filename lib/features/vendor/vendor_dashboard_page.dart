@@ -8,6 +8,7 @@ import '../../shared/widgets/sliding_tab_bar.dart';
 import '../authentication/auth_page.dart';
 import '../profile/account_page.dart';
 import '../profile/profile_repository.dart';
+import '../profile/profile_widgets.dart' show ProfileSection;
 import '../messaging/messaging_pages.dart';
 import '../messaging/messaging_repository.dart';
 import 'vendor_catalog.dart';
@@ -101,6 +102,7 @@ class _LatestOrderRow extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
+                Text(order.customerName, style: vendorText(14)),
                 Text(vendorOrderMenuLabel(order.menu), style: vendorText(14)),
                 Text(
                   'Received ${vendorDateTime(order.placedAt)}',
@@ -254,14 +256,62 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     if (mounted) setState(_refreshNotifications);
   }
 
-  void _openSettings() {
-    final repository = _orderPreview;
-    if (repository == null) return;
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => VendorPayoutBankPage(repository: repository),
+  /// Where payout bank details are read and saved: the real vendor account,
+  /// or the sample data in preview mode.
+  VendorOrderDataSource? get _payoutRepository =>
+      _ordersRepository ?? _orderPreview;
+
+  /// True when the vendor may create a menu. Without a saved payout bank
+  /// account, offers to add one first, since payouts are automatic.
+  Future<bool> _hasPayoutAccount() async {
+    final repository = _payoutRepository;
+    if (repository == null) return true;
+    VendorBankDetails? details;
+    try {
+      details = await repository.bankDetails();
+    } on VendorOrdersFailure catch (failure) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(failure.message)));
+      }
+      return false;
+    }
+    if (details != null) return true;
+    if (!mounted) return false;
+    final add = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add your payout bank account'),
+        content: const Text(
+          'Your earnings from each menu are paid to your bank account '
+          'automatically after the menu closes. Add your bank details '
+          'before creating a menu.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Add bank account'),
+          ),
+        ],
       ),
     );
+    if (add != true || !mounted) return false;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            VendorPayoutBankPage(repository: repository, startEditing: true),
+      ),
+    );
+    try {
+      return await repository.bankDetails() != null;
+    } on VendorOrdersFailure {
+      return false;
+    }
   }
 
   Future<void> _loadMenus() async {
@@ -370,6 +420,15 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     MaterialPageRoute(
       builder: (_) => AccountPage(
         repository: widget.profileRepository,
+        extraSections: [
+          if (_payoutRepository case final repository?)
+            ProfileSection(
+              title: 'Payouts',
+              subtitle:
+                  'Earnings are paid here automatically after each menu closes.',
+              children: [VendorPayoutAccountSection(repository: repository)],
+            ),
+        ],
         onUpdated: (profile) {
           if (mounted) setState(() => _name = profile.displayName);
         },
@@ -399,6 +458,8 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       );
       return;
     }
+    if (menu == null && !await _hasPayoutAccount()) return;
+    if (!mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => Theme(
@@ -529,13 +590,34 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   }
 
   Future<void> _closeOrders(VendorMenu menu) async {
+    final repository = _scheduleRepository;
     final confirmed = await vendorConfirm(
       context,
       title: 'Close orders?',
       action: 'Close Order',
-      message: 'Stop accepting new orders for this menu? It will remain published. This changes the local preview only.',
+      message: repository == null
+          ? 'Stop accepting new orders for this menu? It will remain published. This changes the local preview only.'
+          : 'Stop accepting new orders for this menu now? Customers who already ordered keep their orders.',
     );
     if (!mounted || !confirmed) return;
+    if (repository != null) {
+      if (!_busyMenus.add(menu.id)) return;
+      setState(() {});
+      String message;
+      try {
+        _catalog.putMenu(await repository.closeOrdersNow(menu.id));
+        message = 'Ordering closed. Customers can no longer order from this menu.';
+      } on VendorMenuScheduleFailure catch (failure) {
+        message = failure.message;
+      } finally {
+        _busyMenus.remove(menu.id);
+        if (mounted) setState(() {});
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
     final error = _catalog.closeMenuOrders(menu.id, DateTime.now());
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(error ?? 'Orders closed in the local preview.')),
@@ -684,7 +766,6 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                   ),
                   onSelected: (value) {
                     if (value == 'profile') _openProfile();
-                    if (value == 'settings') _openSettings();
                     if (value == 'logout') _logout();
                   },
                   itemBuilder: (_) => [
@@ -698,17 +779,6 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                         ],
                       ),
                     ),
-                    if (_orderPreview != null)
-                      const PopupMenuItem(
-                        value: 'settings',
-                        child: Row(
-                          children: [
-                            Icon(Icons.settings_outlined, size: 20),
-                            SizedBox(width: 12),
-                            Text('Settings'),
-                          ],
-                        ),
-                      ),
                     const PopupMenuItem(
                       value: 'logout',
                       child: Row(
@@ -767,14 +837,10 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                                       child: const Text('Retry menus'),
                                     ),
                                   ],
-                                  if (!(_tab == 2 && _foodRepository != null))
-                                    VendorPreviewNote(
-                                      message:
-                                          _scheduleRepository != null &&
-                                              _tab != 2
-                                          ? 'Drafts and published menus are saved to Supabase.'
-                                          : null,
-                                    ),
+                                  if (_tab == 2
+                                      ? _foodRepository == null
+                                      : _scheduleRepository == null)
+                                    const VendorPreviewNote(),
                                 ],
                               ),
                             ),
@@ -1040,7 +1106,10 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       FilledButton(
         key: ValueKey('edit-${menu.id}'),
         style: vendorActionStyle(),
-        onPressed: busy ? null : () => _editMenu(menu),
+        // A published menu can't change once ordering has closed.
+        onPressed: busy || (menu.isPublished && !now.isBefore(menu.closingAt))
+            ? null
+            : () => _editMenu(menu),
         child: const Text('Edit'),
       ),
       if (!menu.isPublished)
@@ -1060,7 +1129,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
             background: VendorColors.dangerSurface,
             foreground: VendorColors.danger,
           ),
-          onPressed: () => _closeOrders(menu),
+          onPressed: busy ? null : () => _closeOrders(menu),
           child: const Text('Close Order'),
         )
       else if (menu.isPublished)

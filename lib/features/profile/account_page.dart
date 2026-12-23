@@ -7,9 +7,18 @@ import 'profile_widgets.dart';
 import 'user_profile.dart';
 
 class AccountPage extends StatefulWidget {
-  const AccountPage({super.key, this.repository, this.onUpdated});
+  const AccountPage({
+    super.key,
+    this.repository,
+    this.onUpdated,
+    this.extraSections = const [],
+  });
   final ProfileRepository? repository;
   final ValueChanged<UserProfile>? onUpdated;
+
+  /// Role-specific sections shown under the account details, e.g. the
+  /// vendor's payout bank account.
+  final List<Widget> extraSections;
   @override
   State<AccountPage> createState() => _AccountPageState();
 }
@@ -262,6 +271,7 @@ class _AccountPageState extends State<AccountPage> {
                             ),
                         ],
                       ),
+                      ...widget.extraSections,
                       Center(
                         child: Text(
                           'Your details. Your campus connection.',
