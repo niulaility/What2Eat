@@ -568,8 +568,8 @@ class _ClosedNotice extends StatelessWidget {
       _ when refunding => (
         Icons.currency_exchange,
         'Your payment arrived after this order could no longer be accepted, '
-            'so it was not sent to the vendor. A full refund is being '
-            'processed.',
+            'so it was not sent to the vendor. You have been given a voucher '
+            'for the same amount to use on your next order from this vendor.',
       ),
       'confirmed' => (
         Icons.check_circle_outline,

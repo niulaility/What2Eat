@@ -318,9 +318,77 @@ class _OrderCard extends StatelessWidget {
 }
 
 /// Everything about one past or current order.
-class OrderDetailsPage extends StatelessWidget {
+class OrderDetailsPage extends StatefulWidget {
   const OrderDetailsPage({super.key, required this.order});
   final OrderHistoryEntry order;
+
+  @override
+  State<OrderDetailsPage> createState() => _OrderDetailsPageState();
+}
+
+class _OrderDetailsPageState extends State<OrderDetailsPage> {
+  final _repository = OrderRepository();
+  bool _cancelling = false;
+
+  OrderHistoryEntry get order => widget.order;
+
+  /// Confirmed orders can be cancelled until ordering closes.
+  bool get _canCancel =>
+      order.status == OrderHistoryStatus.confirmed &&
+      DateTime.now().isBefore(order.orderClosingAt);
+
+  /// Asks the customer to confirm, then cancels with cancel_order(). The
+  /// customer gets a voucher for the same vendor instead of a refund.
+  Future<void> _cancel() async {
+    if (_cancelling) return;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Cancel this order?'),
+        content: Text(
+          'You will not receive a refund. Instead, you will get a '
+          '${formatRm(order.totalCents)} voucher to use on your next order '
+          'from ${order.vendorName} only.',
+          style: const TextStyle(height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('cancel-order-keep'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep order'),
+          ),
+          FilledButton(
+            key: const ValueKey('cancel-order-proceed'),
+            onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFA3342D),
+            ),
+            child: const Text('Proceed'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+
+    setState(() => _cancelling = true);
+    try {
+      await _repository.cancelOrder(order.id);
+    } on OrderFailure catch (failure) {
+      if (!mounted) return;
+      setState(() => _cancelling = false);
+      _showMessage(failure.message);
+      return;
+    }
+    if (!mounted) return;
+    // Back to My orders, which reloads the list.
+    Navigator.of(context).pop();
+  }
+
+  void _showMessage(String message) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(behavior: SnackBarBehavior.floating, content: Text(message)),
+    );
 
   @override
   Widget build(BuildContext context) {
@@ -336,7 +404,10 @@ class OrderDetailsPage extends StatelessWidget {
             '${order.session.name.toLowerCase()} '
             '(${order.deliveryTimeRange}).',
       OrderHistoryStatus.cancelled =>
-        order.cancellationReason ?? 'This order was cancelled.',
+        order.cancellationReason ??
+            'This order was cancelled. A ${formatRm(order.totalCents)} '
+                'voucher for ${order.vendorName} was given instead of a '
+                'refund.',
       OrderHistoryStatus.expired =>
         'Payment was not completed in time, so this order was not placed.',
     };
@@ -423,7 +494,8 @@ class OrderDetailsPage extends StatelessWidget {
           ),
         ],
       ),
-      // Always at the bottom: message the vendor about this order.
+      // Always at the bottom: message the vendor about this order, with
+      // Cancel order above it while the order can still be cancelled.
       bottomNavigationBar: Container(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         decoration: const BoxDecoration(
@@ -432,12 +504,44 @@ class OrderDetailsPage extends StatelessWidget {
         ),
         child: SafeArea(
           top: false,
-          child: SizedBox(
-            width: double.infinity,
-            child: MessageVendorButton(
-              vendorId: order.vendorId,
-              vendorName: order.vendorName,
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_canCancel) ...[
+                // Same style as Message vendor, in red.
+                FilledButton.icon(
+                  key: const ValueKey('cancel-order'),
+                  onPressed: _cancelling ? null : _cancel,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFA3342D),
+                    foregroundColor: What2EatTheme.creamBackground,
+                    disabledBackgroundColor: const Color(0xFFA3342D),
+                    disabledForegroundColor: What2EatTheme.creamBackground,
+                    minimumSize: const Size(0, 48),
+                  ),
+                  icon: _cancelling
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: What2EatTheme.creamBackground,
+                          ),
+                        )
+                      : const Icon(Icons.cancel_outlined),
+                  label: Text(
+                    'Cancel order (before '
+                    '${formatClock(order.orderClosingAt)}, '
+                    '${formatMenuDate(order.orderClosingAt)})',
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              MessageVendorButton(
+                vendorId: order.vendorId,
+                vendorName: order.vendorName,
+              ),
+            ],
           ),
         ),
       ),

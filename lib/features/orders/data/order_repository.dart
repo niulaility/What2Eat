@@ -36,12 +36,12 @@ class OrderPaymentState {
   final String? lastPaymentStatus;
 
   /// A payment went through. If the order isn't confirmed (it expired, or
-  /// the menu closed first), the money is being refunded.
+  /// the menu closed first), the customer was given a voucher instead.
   final bool hasSucceededPayment;
 
   bool get isConfirmed => status == 'confirmed';
 
-  /// Paid, but too late to confirm the order: refund in progress.
+  /// Paid, but too late to confirm the order: a voucher was given.
   bool get isRefunding => hasSucceededPayment && !isConfirmed;
 
   bool get isPendingPayment => status == 'pending_payment';
@@ -355,6 +355,30 @@ class OrderRepository {
             ? 'Could not load your orders. Please try again.\n[$error]'
             : 'Could not load your orders. Please try again.',
       );
+    }
+  }
+
+  /// Cancels a confirmed order with `cancel_order()`, while its menu is still
+  /// open. The customer gets a voucher for the full amount, usable only at
+  /// the same vendor, instead of a refund.
+  Future<void> cancelOrder(String orderId) async {
+    const fallback = 'Could not cancel this order. Please try again.';
+    try {
+      await _db
+          .rpc<dynamic>('cancel_order', params: {'p_order_id': orderId})
+          .timeout(_timeout);
+    } on PostgrestException catch (error) {
+      debugPrint('OrderRepository: ${error.code} ${error.message}');
+      // Messages raised by cancel_order() are written for customers.
+      if (const {'P0002', '22023'}.contains(error.code)) {
+        throw OrderFailure(error.message.trim());
+      }
+      throw OrderFailure(
+        kDebugMode ? '$fallback\n[${error.code}] ${error.message}' : fallback,
+      );
+    } catch (error) {
+      debugPrint('OrderRepository: $error');
+      throw OrderFailure(kDebugMode ? '$fallback\n[$error]' : fallback);
     }
   }
 

@@ -356,7 +356,8 @@ class _CancellationNotice extends StatelessWidget {
         Expanded(
           child: Text(
             'You can cancel this order until ordering closes at '
-            '${formatClock(closingAt)}. Cancelled orders are fully refunded.',
+            '${formatClock(closingAt)}. Cancelled orders get a voucher for the '
+            'same amount to use at this vendor, instead of a refund.',
             style: const TextStyle(
               fontSize: 13,
               height: 1.4,
