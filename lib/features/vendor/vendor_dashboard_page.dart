@@ -529,13 +529,34 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   }
 
   Future<void> _closeOrders(VendorMenu menu) async {
+    final repository = _scheduleRepository;
     final confirmed = await vendorConfirm(
       context,
       title: 'Close orders?',
       action: 'Close Order',
-      message: 'Stop accepting new orders for this menu? It will remain published. This changes the local preview only.',
+      message: repository == null
+          ? 'Stop accepting new orders for this menu? It will remain published. This changes the local preview only.'
+          : 'Stop accepting new orders for this menu now? Customers who already ordered keep their orders.',
     );
     if (!mounted || !confirmed) return;
+    if (repository != null) {
+      if (!_busyMenus.add(menu.id)) return;
+      setState(() {});
+      String message;
+      try {
+        _catalog.putMenu(await repository.closeOrdersNow(menu.id));
+        message = 'Ordering closed. Customers can no longer order from this menu.';
+      } on VendorMenuScheduleFailure catch (failure) {
+        message = failure.message;
+      } finally {
+        _busyMenus.remove(menu.id);
+        if (mounted) setState(() {});
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
     final error = _catalog.closeMenuOrders(menu.id, DateTime.now());
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(error ?? 'Orders closed in the local preview.')),
@@ -1040,7 +1061,10 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       FilledButton(
         key: ValueKey('edit-${menu.id}'),
         style: vendorActionStyle(),
-        onPressed: busy ? null : () => _editMenu(menu),
+        // A published menu can't change once ordering has closed.
+        onPressed: busy || (menu.isPublished && !now.isBefore(menu.closingAt))
+            ? null
+            : () => _editMenu(menu),
         child: const Text('Edit'),
       ),
       if (!menu.isPublished)
@@ -1060,7 +1084,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
             background: VendorColors.dangerSurface,
             foreground: VendorColors.danger,
           ),
-          onPressed: () => _closeOrders(menu),
+          onPressed: busy ? null : () => _closeOrders(menu),
           child: const Text('Close Order'),
         )
       else if (menu.isPublished)
