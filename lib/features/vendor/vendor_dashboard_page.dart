@@ -8,6 +8,7 @@ import '../../shared/widgets/sliding_tab_bar.dart';
 import '../authentication/auth_page.dart';
 import '../profile/account_page.dart';
 import '../profile/profile_repository.dart';
+import '../profile/profile_widgets.dart' show ProfileSection;
 import '../messaging/messaging_pages.dart';
 import '../messaging/messaging_repository.dart';
 import 'vendor_catalog.dart';
@@ -255,14 +256,62 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     if (mounted) setState(_refreshNotifications);
   }
 
-  void _openSettings() {
-    final repository = _orderPreview;
-    if (repository == null) return;
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => VendorPayoutBankPage(repository: repository),
+  /// Where payout bank details are read and saved: the real vendor account,
+  /// or the sample data in preview mode.
+  VendorOrderDataSource? get _payoutRepository =>
+      _ordersRepository ?? _orderPreview;
+
+  /// True when the vendor may create a menu. Without a saved payout bank
+  /// account, offers to add one first, since payouts are automatic.
+  Future<bool> _hasPayoutAccount() async {
+    final repository = _payoutRepository;
+    if (repository == null) return true;
+    VendorBankDetails? details;
+    try {
+      details = await repository.bankDetails();
+    } on VendorOrdersFailure catch (failure) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(failure.message)));
+      }
+      return false;
+    }
+    if (details != null) return true;
+    if (!mounted) return false;
+    final add = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add your payout bank account'),
+        content: const Text(
+          'Your earnings from each menu are paid to your bank account '
+          'automatically after the menu closes. Add your bank details '
+          'before creating a menu.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Add bank account'),
+          ),
+        ],
       ),
     );
+    if (add != true || !mounted) return false;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            VendorPayoutBankPage(repository: repository, startEditing: true),
+      ),
+    );
+    try {
+      return await repository.bankDetails() != null;
+    } on VendorOrdersFailure {
+      return false;
+    }
   }
 
   Future<void> _loadMenus() async {
@@ -371,6 +420,15 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     MaterialPageRoute(
       builder: (_) => AccountPage(
         repository: widget.profileRepository,
+        extraSections: [
+          if (_payoutRepository case final repository?)
+            ProfileSection(
+              title: 'Payouts',
+              subtitle:
+                  'Earnings are paid here automatically after each menu closes.',
+              children: [VendorPayoutAccountSection(repository: repository)],
+            ),
+        ],
         onUpdated: (profile) {
           if (mounted) setState(() => _name = profile.displayName);
         },
@@ -400,6 +458,8 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       );
       return;
     }
+    if (menu == null && !await _hasPayoutAccount()) return;
+    if (!mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => Theme(
@@ -706,7 +766,6 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                   ),
                   onSelected: (value) {
                     if (value == 'profile') _openProfile();
-                    if (value == 'settings') _openSettings();
                     if (value == 'logout') _logout();
                   },
                   itemBuilder: (_) => [
@@ -720,17 +779,6 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                         ],
                       ),
                     ),
-                    if (_orderPreview != null)
-                      const PopupMenuItem(
-                        value: 'settings',
-                        child: Row(
-                          children: [
-                            Icon(Icons.settings_outlined, size: 20),
-                            SizedBox(width: 12),
-                            Text('Settings'),
-                          ],
-                        ),
-                      ),
                     const PopupMenuItem(
                       value: 'logout',
                       child: Row(

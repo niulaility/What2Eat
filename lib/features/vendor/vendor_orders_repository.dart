@@ -14,7 +14,16 @@ typedef VendorOrderItem = ({
   num total,
   List<VendorOrderOption> options,
 });
-typedef VendorBankDetails = ({String bank, String holder, String number});
+/// The vendor's payout account. [bankCode] is Xendit's payout channel code
+/// (e.g. MY_MAYBANK) and
+/// [accountType] is `individual` or `business`.
+typedef VendorBankDetails = ({
+  String bank,
+  String bankCode,
+  String accountType,
+  String holder,
+  String number,
+});
 typedef VendorNotice = ({
   String id,
   String type,
@@ -238,7 +247,10 @@ class VendorOrdersRepository implements VendorOrderDataSource {
     (db, _, vendor) async {
       final row = await db
           .from('vendor_bank_accounts')
-          .select('bank_name,account_holder_name,account_number')
+          .select(
+            'bank_name,bank_code,account_type,account_holder_name,'
+            'account_number',
+          )
           .eq('vendor_id', vendor)
           .maybeSingle()
           .timeout(_timeout);
@@ -246,6 +258,8 @@ class VendorOrdersRepository implements VendorOrderDataSource {
           ? null
           : (
               bank: row['bank_name'] as String,
+              bankCode: row['bank_code'] as String,
+              accountType: row['account_type'] as String,
               holder: row['account_holder_name'] as String,
               number: row['account_number'] as String,
             );
@@ -261,6 +275,8 @@ class VendorOrdersRepository implements VendorOrderDataSource {
           .upsert({
             'vendor_id': vendor,
             'bank_name': details.bank,
+            'bank_code': details.bankCode,
+            'account_type': details.accountType,
             'account_holder_name': details.holder,
             'account_number': details.number,
           }, onConflict: 'vendor_id')
