@@ -390,6 +390,40 @@ class MessageVendorButton extends StatelessWidget {
   );
 }
 
+/// On a vendor's order details page: opens a chat with that order's customer.
+class MessageCustomerButton extends StatelessWidget {
+  const MessageCustomerButton({
+    super.key,
+    required this.orderId,
+    required this.customerName,
+    this.repository,
+  });
+  final String orderId, customerName;
+  final MessagingRepository? repository;
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    key: const ValueKey('message-customer'),
+    style: FilledButton.styleFrom(
+      backgroundColor: _green,
+      foregroundColor: _cream,
+      minimumSize: const Size.fromHeight(52),
+    ),
+    onPressed: !isChatEntityId(orderId)
+        ? null
+        : () => Navigator.of(context).push<void>(
+            MaterialPageRoute(
+              builder: (_) => ConversationPage(
+                orderId: orderId,
+                customerName: customerName,
+                repository: repository,
+              ),
+            ),
+          ),
+    icon: const Icon(Icons.chat_bubble_outline),
+    label: const Text('Message customer'),
+  );
+}
+
 class _PendingMessage {
   _PendingMessage(this.id, this.content) : createdAt = DateTime.now();
   final String id, content;
@@ -403,10 +437,16 @@ class ConversationPage extends StatefulWidget {
     this.conversation,
     this.vendorId,
     this.vendorName,
+    this.orderId,
+    this.customerName,
     this.repository,
-  }) : assert(conversation != null || vendorId != null);
+  }) : assert(conversation != null || vendorId != null || orderId != null);
   final ChatConversation? conversation;
   final String? vendorId, vendorName;
+
+  /// Opens the vendor's chat with the customer of this order.
+  final String? orderId;
+  final String? customerName;
   final MessagingRepository? repository;
   @override
   State<ConversationPage> createState() => _ConversationPageState();
@@ -472,9 +512,11 @@ class _ConversationPageState extends State<ConversationPage>
     try {
       _repo = _repository(widget.repository);
       _identity = await _repo!.identity();
-      final thread = widget.conversation == null
-          ? await _repo!.startConversation(widget.vendorId!)
-          : await _repo!.conversation(widget.conversation!.id);
+      final thread = widget.conversation != null
+          ? await _repo!.conversation(widget.conversation!.id)
+          : widget.orderId != null
+          ? await _repo!.orderConversation(widget.orderId!)
+          : await _repo!.startConversation(widget.vendorId!);
       if (!mounted) return;
       _thread = thread;
       final rows = await _repo!.messages(thread.id);
@@ -811,6 +853,7 @@ class _ConversationPageState extends State<ConversationPage>
           _thread?.name ??
               widget.conversation?.name ??
               widget.vendorName ??
+              widget.customerName ??
               'Conversation',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,

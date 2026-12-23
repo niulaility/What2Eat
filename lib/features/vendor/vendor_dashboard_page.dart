@@ -101,6 +101,7 @@ class _LatestOrderRow extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
+                Text(order.customerName, style: vendorText(14)),
                 Text(vendorOrderMenuLabel(order.menu), style: vendorText(14)),
                 Text(
                   'Received ${vendorDateTime(order.placedAt)}',
@@ -788,14 +789,10 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                                       child: const Text('Retry menus'),
                                     ),
                                   ],
-                                  if (!(_tab == 2 && _foodRepository != null))
-                                    VendorPreviewNote(
-                                      message:
-                                          _scheduleRepository != null &&
-                                              _tab != 2
-                                          ? 'Drafts and published menus are saved to Supabase.'
-                                          : null,
-                                    ),
+                                  if (_tab == 2
+                                      ? _foodRepository == null
+                                      : _scheduleRepository == null)
+                                    const VendorPreviewNote(),
                                 ],
                               ),
                             ),

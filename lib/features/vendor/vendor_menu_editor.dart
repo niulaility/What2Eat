@@ -355,14 +355,14 @@ class _VendorMenuEditorState extends State<VendorMenuEditor> {
                   onPressed: _next,
                   child: const Text('Next'),
                 ),
-              VendorPreviewNote(
-                message: widget.scheduleRepository == null
-                    ? null
-                    : _published
-                    ? 'Changes to a published menu are visible to customers '
-                          'straight away.'
-                    : 'Save draft stores the schedule and food choices in Supabase.',
-              ),
+              if (widget.scheduleRepository == null)
+                const VendorPreviewNote()
+              else if (_published)
+                const VendorPreviewNote(
+                  message:
+                      'Changes to a published menu are visible to customers '
+                      'straight away.',
+                ),
             ],
           ),
         ),

@@ -166,7 +166,7 @@ class VendorPreviewNote extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 20),
     child: Text(
-      message ?? 'Local preview · Changes are not saved to Supabase.',
+      message ?? 'Local preview · Changes are not saved.',
       textAlign: TextAlign.center,
       style: const TextStyle(
         fontSize: 12,

@@ -35,6 +35,9 @@ class FakeMessagingRepository implements MessagingRepository {
   );
 
   @override
+  Future<ChatConversation> orderConversation(String orderId) async => thread;
+
+  @override
   Future<ChatIdentity> identity() async {
     if (failIdentity) throw const ChatFailure('Sign in again to use messages.');
     return ChatIdentity(

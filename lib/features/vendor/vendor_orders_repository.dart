@@ -34,6 +34,8 @@ class VendorReceivedOrder {
     required this.block,
     required this.total,
     required this.items,
+    this.customerName = 'Customer',
+    this.voucherAmount = 0,
     this.cancelled = false,
     this.cancelledAt,
     this.cancellationReason,
@@ -51,9 +53,13 @@ class VendorReceivedOrder {
       cancelledAt = DateTime.tryParse(row['cancelled_at'] as String? ?? '')
           ?.toLocal(),
       cancellationReason = row['cancellation_reason'] as String?,
+      customerName = _customerName(row['customer_name'] as String?),
       block = row['block_number'] as String,
       note = row['delivery_note'] as String?,
-      total = row['total_amount'] as num,
+      // The full order value: what the customer paid online plus any voucher.
+      // Vendors are paid out this amount.
+      total = (row['total_amount'] as num) + (row['voucher_amount'] as num? ?? 0),
+      voucherAmount = row['voucher_amount'] as num? ?? 0,
       items = [
         for (final item in row['order_items'] as List)
           (
@@ -72,13 +78,24 @@ class VendorReceivedOrder {
       ];
 
   final String id, number, block;
+
+  /// Who placed the order, saved with it when it was placed.
+  final String customerName;
   final VendorOrderMenu menu;
   final bool cancelled;
   final DateTime placedAt;
   final DateTime? cancelledAt;
   final String? note, cancellationReason;
   final num total;
+
+  /// The part of [total] the customer paid with a voucher.
+  final num voucherAmount;
   final List<VendorOrderItem> items;
+}
+
+String _customerName(String? name) {
+  final trimmed = name?.trim() ?? '';
+  return trimmed.isEmpty ? 'Customer' : trimmed;
 }
 
 VendorOrderMenu _menuFromRow(Map<String, dynamic> row) => (
@@ -123,7 +140,9 @@ class VendorOrdersRepository implements VendorOrderDataSource {
   static const _timeout = Duration(seconds: 15);
   static const _menuColumns = 'id,meal_session,menu_date';
   static const _orderColumns =
-      'id,order_number,status,total_amount,block_number,delivery_note,'
+      'id,order_number,status,customer_name,total_amount,voucher_amount,'
+      'block_number,'
+      'delivery_note,'
       'created_at,confirmed_at,cancelled_at,cancellation_reason,'
       'menu:menus!inner($_menuColumns),order_items(food_item_id,food_name,quantity,'
       'line_total,order_item_options(group_name,option_name))';

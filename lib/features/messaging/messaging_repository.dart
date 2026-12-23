@@ -8,6 +8,10 @@ abstract class MessagingRepository {
   Future<ChatIdentity> identity();
   Future<List<ChatConversation>> conversations({ChatConversation? before});
   Future<ChatConversation> startConversation(String vendorId);
+
+  /// The vendor's conversation with the customer of one of their orders,
+  /// created when needed.
+  Future<ChatConversation> orderConversation(String orderId);
   Future<ChatConversation> conversation(String id);
   Future<List<ChatMessage>> messages(
     String conversationId, {
@@ -226,6 +230,22 @@ class SupabaseMessagingRepository implements MessagingRepository {
     final withCustomer = await _withCustomers([row]);
     return _fromRow(withCustomer.single, user);
   });
+
+  @override
+  Future<ChatConversation> orderConversation(String orderId) =>
+      _guard(() async {
+        _validId(orderId);
+        try {
+          final id = await client.rpc(
+            'open_order_conversation',
+            params: {'p_order_id': orderId},
+          );
+          return await conversation(id as String);
+        } on PostgrestException catch (error) {
+          if (error.code == 'P0001') throw ChatFailure(error.message.trim());
+          rethrow;
+        }
+      });
 
   @override
   Future<ChatConversation> startConversation(String vendorId) =>
