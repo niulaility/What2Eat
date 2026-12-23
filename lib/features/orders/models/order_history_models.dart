@@ -49,6 +49,7 @@ class OrderHistoryEntry {
     required this.status,
     required this.lines,
     required this.totalCents,
+    this.voucherCents = 0,
     required this.deliveryTimeRange,
     required this.blockNumber,
     required this.placedAt,
@@ -76,8 +77,14 @@ class OrderHistoryEntry {
   final PaymentMethodOption? paymentMethod;
   final DateTime? paidAt, payBy;
 
-  /// `orders.total_amount`, in cents.
+  /// `orders.total_amount`, in cents: what was paid online.
   final int totalCents;
+
+  /// `orders.voucher_amount`, in cents: what a voucher paid.
+  final int voucherCents;
+
+  /// The full order value.
+  int get orderValueCents => totalCents + voucherCents;
 
   int get itemCount => lines.fold(0, (sum, l) => sum + l.quantity);
 
@@ -96,6 +103,7 @@ class OrderHistoryEntry {
     deliveryTimeRange: deliveryTimeRange,
     lines: lines,
     totalCents: totalCents,
+    voucherCents: voucherCents,
     details: CheckoutDetails(
       blockNumber: blockNumber,
       deliveryNote: deliveryNote,

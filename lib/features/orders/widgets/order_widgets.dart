@@ -162,11 +162,17 @@ class OrderLinesSummary extends StatelessWidget {
     required this.lines,
     required this.totalCents,
     this.totalLabel = 'Total',
+    this.voucherCents = 0,
   });
 
   final List<CartLine> lines;
+
+  /// The amount after any voucher.
   final int totalCents;
   final String totalLabel;
+
+  /// Paid by a voucher; shown as a deduction above the total.
+  final int voucherCents;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -211,6 +217,18 @@ class OrderLinesSummary extends StatelessWidget {
           ),
         ),
       const Divider(color: What2EatTheme.divider, height: 20),
+      if (voucherCents > 0) ...[
+        _AmountRow(
+          label: 'Subtotal',
+          value: formatRm(totalCents + voucherCents),
+        ),
+        _AmountRow(
+          label: 'Voucher',
+          value: '−${formatRm(voucherCents)}',
+          highlight: true,
+        ),
+        const SizedBox(height: 6),
+      ],
       // Label and amount side by side; the amount drops below the label
       // when large text leaves no room.
       SizedBox(
@@ -240,6 +258,41 @@ class OrderLinesSummary extends StatelessWidget {
         ),
       ),
     ],
+  );
+}
+
+class _AmountRow extends StatelessWidget {
+  const _AmountRow({
+    required this.label,
+    required this.value,
+    this.highlight = false,
+  });
+
+  final String label, value;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(color: What2EatTheme.mutedText),
+          ),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontWeight: highlight ? FontWeight.w700 : FontWeight.w400,
+            color: highlight
+                ? What2EatTheme.forestGreen
+                : What2EatTheme.darkGreenText,
+          ),
+        ),
+      ],
+    ),
   );
 }
 

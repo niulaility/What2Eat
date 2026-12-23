@@ -4,7 +4,9 @@ import '../student/data/customer_menu_repository.dart';
 import '../student/theme/what2eat_theme.dart';
 import 'cart_store.dart';
 import 'data/cart_repository.dart';
+import 'data/order_repository.dart';
 import 'models/cart_models.dart';
+import 'order_confirmation_page.dart';
 import 'order_navigation.dart';
 import 'payment_page.dart';
 import 'widgets/order_widgets.dart';
@@ -33,6 +35,48 @@ class _CheckoutPageState extends State<CheckoutPage> {
   late MenuCart _cart = widget.cart;
   bool _loading = true;
   String? _loadError;
+
+  /// The customer's vouchers for this vendor, and the one chosen (if any).
+  List<CustomerVoucher> _vouchers = const [];
+  String? _voucherId;
+  String? _voucherError;
+
+  CustomerVoucher? get _voucher {
+    for (final voucher in _vouchers) {
+      if (voucher.id == _voucherId) return voucher;
+    }
+    return null;
+  }
+
+  /// The smallest online payment the gateway accepts (RM 1.00).
+  static const _minPayCents = 100;
+
+  /// What the chosen voucher pays: up to the order total, but never leaving
+  /// less than RM 1.00 to pay online (same rule as place_order()).
+  int get _voucherCents {
+    final voucher = _voucher;
+    if (voucher == null) return 0;
+    final total = _cart.totalCents;
+    var cents = voucher.balanceCents < total ? voucher.balanceCents : total;
+    final left = total - cents;
+    if (left > 0 && left < _minPayCents && total >= _minPayCents) {
+      cents = total - _minPayCents;
+    }
+    return cents;
+  }
+
+  /// The voucher pays less than it could, to keep the RM 1.00 minimum.
+  bool get _voucherReduced {
+    final voucher = _voucher;
+    if (voucher == null) return false;
+    final full = voucher.balanceCents < _cart.totalCents
+        ? voucher.balanceCents
+        : _cart.totalCents;
+    return _voucherCents < full;
+  }
+
+  /// What is left to pay online.
+  int get _payCents => _cart.totalCents - _voucherCents;
 
   @override
   void initState() {
@@ -65,6 +109,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         deliveryTimeRange: menu.deliveryTimeRange,
       );
       if (cart == null || cart.isEmpty) error = 'Your cart is empty.';
+      await _fetchVouchers();
     } on MenuBrowseFailure catch (failure) {
       error = failure.message;
     } on CartFailure catch (failure) {
@@ -77,6 +122,30 @@ class _CheckoutPageState extends State<CheckoutPage> {
       _loadError = error;
     });
     if (error != null) _showMessage(error);
+  }
+
+  /// The customer's vouchers for this vendor. A failure only hides the
+  /// vouchers; the order can still be placed without one.
+  Future<void> _fetchVouchers() async {
+    try {
+      final vouchers = await OrderRepository().loadVouchers(
+        widget.cart.vendor.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _vouchers = vouchers;
+        _voucherError = null;
+        // Drop a chosen voucher that is no longer available.
+        if (_voucher == null) _voucherId = null;
+      });
+    } on OrderFailure catch (failure) {
+      if (!mounted) return;
+      setState(() {
+        _vouchers = const [];
+        _voucherId = null;
+        _voucherError = failure.message;
+      });
+    }
   }
 
   @override
@@ -110,6 +179,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         menuId: cart.menuId,
         blockNumber: blockNumber,
         deliveryNote: note,
+        voucherId: _voucherId,
       );
     } on CartFailure catch (error) {
       if (!mounted) return;
@@ -131,6 +201,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       lines: lines,
       // Prices are recalculated by the database.
       totalCents: ((row['total_amount'] as num) * 100).round(),
+      voucherCents: ((row['voucher_amount'] as num? ?? 0) * 100).round(),
       details: CheckoutDetails(blockNumber: blockNumber, deliveryNote: note),
       placedAt: placedAt,
       paymentExpiresAt:
@@ -140,8 +211,13 @@ class _CheckoutPageState extends State<CheckoutPage> {
           placedAt.add(_paymentWindow),
     );
 
+    // Fully paid by the voucher: confirmed already, nothing to pay online.
     await Navigator.of(context).pushAndRemoveUntil<void>(
-      MaterialPageRoute(builder: (_) => PaymentPage(order: order)),
+      MaterialPageRoute(
+        builder: (_) => row['status'] == 'confirmed'
+            ? OrderConfirmationPage(placed: order)
+            : PaymentPage(order: order),
+      ),
       isOrderMenuRoute,
     );
   }
@@ -216,10 +292,27 @@ class _CheckoutPageState extends State<CheckoutPage> {
               ),
             ),
             OrderSectionCard(
+              title: 'Voucher',
+              child: _VoucherPicker(
+                vouchers: _vouchers,
+                selectedId: _voucherId,
+                error: _voucherError,
+                note: _voucherReduced
+                    ? 'The minimum online payment is RM 1.00, so this '
+                          'voucher pays ${formatRm(_voucherCents)}. The rest '
+                          'stays on the voucher.'
+                    : null,
+                enabled: !_placing && !_loading,
+                onChanged: (id) => setState(() => _voucherId = id),
+              ),
+            ),
+            OrderSectionCard(
               title: 'Order summary',
               child: OrderLinesSummary(
                 lines: cart.lines,
-                totalCents: cart.totalCents,
+                totalCents: _payCents,
+                voucherCents: _voucherCents,
+                totalLabel: _voucherCents > 0 ? 'To pay' : 'Total',
               ),
             ),
             const _PaymentNotice(),
@@ -229,7 +322,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
       ),
       bottomNavigationBar: OrderBottomAction(
         label: 'Place order',
-        trailing: formatRm(cart.totalCents),
+        trailing: formatRm(_payCents),
         note: _loadError,
         busy: _placing || _loading,
         onPressed: _loadError == null ? _placeOrder : null,
@@ -293,4 +386,112 @@ class _PaymentNotice extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Choose one of the customer's vouchers for this vendor, or none.
+class _VoucherPicker extends StatelessWidget {
+  const _VoucherPicker({
+    required this.vouchers,
+    required this.selectedId,
+    required this.enabled,
+    required this.onChanged,
+    this.error,
+    this.note,
+  });
+
+  final List<CustomerVoucher> vouchers;
+  final String? selectedId;
+  final bool enabled;
+  final ValueChanged<String?> onChanged;
+  final String? error;
+
+  /// Shown under the choices (e.g. the RM 1.00 minimum).
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    if (vouchers.isEmpty) {
+      return Row(
+        children: [
+          const Icon(
+            Icons.confirmation_number_outlined,
+            size: 20,
+            color: What2EatTheme.subtleText,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              error ?? 'You have no vouchers for this vendor.',
+              style: const TextStyle(color: What2EatTheme.mutedText),
+            ),
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String?>(
+          key: ValueKey('voucher-picker-$selectedId'),
+          initialValue: selectedId,
+          isExpanded: true,
+          onChanged: enabled ? onChanged : null,
+          icon: const Icon(
+            Icons.keyboard_arrow_down,
+            color: What2EatTheme.forestGreen,
+          ),
+          decoration: InputDecoration(
+            prefixIcon: const Icon(
+              Icons.confirmation_number_outlined,
+              color: What2EatTheme.subtleText,
+            ),
+            filled: true,
+            fillColor: What2EatTheme.creamBackground,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 14,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: What2EatTheme.border),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: What2EatTheme.border),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(
+                color: What2EatTheme.forestGreen,
+                width: 1.5,
+              ),
+            ),
+          ),
+          items: [
+            const DropdownMenuItem<String?>(
+              value: null,
+              child: Text("Don't use a voucher"),
+            ),
+            for (final voucher in vouchers)
+              DropdownMenuItem<String?>(
+                value: voucher.id,
+                child: Text('${formatRm(voucher.balanceCents)} voucher'),
+              ),
+          ],
+        ),
+        if (note != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              note!,
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.4,
+                color: What2EatTheme.mutedText,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

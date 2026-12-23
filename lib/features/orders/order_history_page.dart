@@ -294,7 +294,7 @@ class _OrderCard extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          formatRm(order.totalCents),
+                          formatRm(order.orderValueCents),
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -347,7 +347,7 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> {
         title: const Text('Cancel this order?'),
         content: Text(
           'You will not receive a refund. Instead, you will get a '
-          '${formatRm(order.totalCents)} voucher to use on your next order '
+          '${formatRm(order.orderValueCents)} voucher to use on your next order '
           'from ${order.vendorName} only.',
           style: const TextStyle(height: 1.4),
         ),
@@ -380,6 +380,10 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> {
       return;
     }
     if (!mounted) return;
+    _showMessage(
+      'Order cancelled. A ${formatRm(order.orderValueCents)} voucher for '
+      '${order.vendorName} has been added to your account.',
+    );
     // Back to My orders, which reloads the list.
     Navigator.of(context).pop();
   }
@@ -405,7 +409,7 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> {
             '(${order.deliveryTimeRange}).',
       OrderHistoryStatus.cancelled =>
         order.cancellationReason ??
-            'This order was cancelled. A ${formatRm(order.totalCents)} '
+            'This order was cancelled. A ${formatRm(order.orderValueCents)} '
                 'voucher for ${order.vendorName} was given instead of a '
                 'refund.',
       OrderHistoryStatus.expired =>
@@ -468,6 +472,8 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> {
             child: OrderLinesSummary(
               lines: order.lines,
               totalCents: order.totalCents,
+              voucherCents: order.voucherCents,
+              totalLabel: order.voucherCents > 0 ? 'Paid online' : 'Total',
             ),
           ),
           OrderSectionCard(
@@ -481,11 +487,22 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> {
                       '${formatClock(order.placedAt)}',
                 ),
                 if (order.paymentMethod != null)
-                  _Detail('Method', order.paymentMethod!.label),
+                  _Detail('Method', order.paymentMethod!.label)
+                else if (order.voucherCents > 0 &&
+                    order.status != OrderHistoryStatus.awaitingPayment)
+                  const _Detail('Method', 'Voucher'),
+                if (order.voucherCents > 0)
+                  _Detail('Voucher used', formatRm(order.voucherCents)),
                 _Detail(
                   'Paid',
                   order.paidAt == null
-                      ? 'Not paid'
+                      ? (order.voucherCents > 0 &&
+                                order.totalCents == 0 &&
+                                order.status !=
+                                    OrderHistoryStatus.awaitingPayment &&
+                                order.status != OrderHistoryStatus.expired
+                            ? 'Paid by voucher'
+                            : 'Not paid')
                       : '${formatMenuDate(order.paidAt!)}, '
                             '${formatClock(order.paidAt!)}',
                 ),

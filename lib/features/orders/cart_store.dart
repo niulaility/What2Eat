@@ -95,11 +95,13 @@ class CartStore extends ChangeNotifier {
     required String menuId,
     required String blockNumber,
     String? deliveryNote,
+    String? voucherId,
   }) async {
     final order = await _repository.placeOrder(
       menuId: menuId,
       blockNumber: blockNumber,
       deliveryNote: deliveryNote,
+      voucherId: voucherId,
     );
     if (_carts.remove(menuId) != null) notifyListeners();
     return order;

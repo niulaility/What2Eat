@@ -77,6 +77,22 @@ enum PaymentMethodOption {
   }
 }
 
+/// One of the customer's vouchers for a vendor (from a cancelled order).
+class CustomerVoucher {
+  const CustomerVoucher({
+    required this.id,
+    required this.balanceCents,
+    required this.createdAt,
+  });
+
+  /// The `vouchers` row id.
+  final String id;
+
+  /// What is left to spend.
+  final int balanceCents;
+  final DateTime createdAt;
+}
+
 /// Checkout details entered by the customer.
 class CheckoutDetails {
   const CheckoutDetails({required this.blockNumber, this.deliveryNote});
@@ -98,6 +114,7 @@ class PlacedOrder {
     required this.details,
     required this.placedAt,
     required this.paymentExpiresAt,
+    this.voucherCents = 0,
   });
 
   /// The `orders` row id.
@@ -105,7 +122,12 @@ class PlacedOrder {
   final String orderNumber, vendorName, deliveryTimeRange;
   final MenuSessionWindow window;
   final List<CartLine> lines;
+
+  /// `orders.total_amount`: what is paid online, after any voucher.
   final int totalCents;
+
+  /// `orders.voucher_amount`: what a voucher paid.
+  final int voucherCents;
   final CheckoutDetails details;
   final DateTime placedAt, paymentExpiresAt;
 
@@ -121,7 +143,8 @@ class ConfirmedOrder {
   });
 
   final PlacedOrder order;
-  final PaymentMethodOption paymentMethod;
+  /// Null when a voucher paid the whole order.
+  final PaymentMethodOption? paymentMethod;
   final DateTime paidAt;
 }
 

@@ -356,6 +356,7 @@ class _PaymentPageState extends State<PaymentPage>
               child: OrderLinesSummary(
                 lines: order.lines,
                 totalCents: _totalCents,
+                voucherCents: order.voucherCents,
                 totalLabel: 'Amount to pay',
               ),
             ),

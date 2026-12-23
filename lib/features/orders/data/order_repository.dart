@@ -192,8 +192,8 @@ class OrderRepository {
       final row = await _db
           .from('orders')
           .select(
-            'id,order_number,status,total_amount,block_number,delivery_note,'
-            'created_at,payment_expires_at,confirmed_at,'
+            'id,order_number,status,total_amount,voucher_amount,block_number,'
+            'delivery_note,created_at,payment_expires_at,confirmed_at,'
             'items:order_items(id,food_item_id,food_name,unit_price,quantity,'
             'created_at,options:order_item_options(option_id,group_name,'
             'option_name,additional_price)),'
@@ -235,10 +235,12 @@ class OrderRepository {
           placedAt: time(row['created_at']) ?? placed.placedAt,
           paymentExpiresAt:
               time(row['payment_expires_at']) ?? placed.paymentExpiresAt,
+          voucherCents: _cents(row['voucher_amount']),
         ),
-        paymentMethod:
-            PaymentMethodOption.fromDb(payment?['method'] as String?) ??
-            PaymentMethodOption.onlineBanking,
+        // No payment when a voucher paid the whole order.
+        paymentMethod: PaymentMethodOption.fromDb(
+          payment?['method'] as String?,
+        ),
         paidAt: time(payment?['paid_at']) ?? confirmedAt,
       );
     } on OrderFailure {
@@ -265,6 +267,7 @@ class OrderRepository {
           .from('orders')
           .select(
             'id,order_number,vendor_id,menu_id,status,total_amount,'
+            'voucher_amount,'
             'block_number,delivery_note,created_at,payment_expires_at,'
             'cancellation_reason,'
             'menu:menus(menu_date,meal_session,order_opening_at,'
@@ -335,6 +338,7 @@ class OrderRepository {
             status: status,
             lines: _linesFrom(row['items']),
             totalCents: ((row['total_amount'] as num) * 100).round(),
+            voucherCents: _cents(row['voucher_amount']),
             blockNumber: row['block_number'] as String,
             deliveryNote: row['delivery_note'] as String?,
             placedAt: time(row['created_at']) ?? now,
@@ -357,6 +361,44 @@ class OrderRepository {
       );
     }
   }
+
+  /// The customer's vouchers for [vendorId] that still have a balance,
+  /// oldest first (from cancelled orders or late payments).
+  Future<List<CustomerVoucher>> loadVouchers(String vendorId) async {
+    try {
+      final customerId = await _db.rpc<dynamic>('current_customer_id');
+      if (customerId is! String) return const [];
+      final rows = await _db
+          .from('vouchers')
+          .select('id,balance,created_at')
+          .eq('customer_id', customerId)
+          .eq('vendor_id', vendorId)
+          .gt('balance', 0)
+          .order('created_at')
+          .timeout(_timeout);
+      return [
+        for (final row in rows)
+          CustomerVoucher(
+            id: row['id'] as String,
+            balanceCents: _cents(row['balance']),
+            createdAt:
+                DateTime.tryParse(row['created_at'] as String? ?? '')
+                    ?.toLocal() ??
+                DateTime.now(),
+          ),
+      ];
+    } catch (error) {
+      debugPrint('OrderRepository: $error');
+      throw OrderFailure(
+        kDebugMode
+            ? 'Could not load your vouchers.\n[$error]'
+            : 'Could not load your vouchers.',
+      );
+    }
+  }
+
+  static int _cents(Object? amount) =>
+      amount is num ? (amount * 100).round() : 0;
 
   /// Cancels a confirmed order with `cancel_order()`, while its menu is still
   /// open. The customer gets a voucher for the full amount, usable only at
