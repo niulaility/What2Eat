@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../authentication/auth_page.dart';
+import '../error_reports/error_report_pages.dart';
 import '../profile/account_page.dart';
 import '../messaging/messaging_pages.dart';
 import '../messaging/messaging_repository.dart';
@@ -453,6 +454,21 @@ class _CustomerDashboardPageState extends State<CustomerDashboardPage> {
                 ),
               ),
               actions: [
+                IconButton(
+                  key: const ValueKey('report-problem'),
+                  tooltip: 'Report a problem',
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => ErrorReportsPage(
+                        reports: sampleErrorReports(vendor: false),
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(
+                    Icons.bug_report_outlined,
+                    color: What2EatTheme.forestGreen,
+                  ),
+                ),
                 PopupMenuButton<String>(
                   icon: const Icon(
                     Icons.account_circle_outlined,

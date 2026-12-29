@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../shared/widgets/dashboard_backdrop.dart';
 import '../../shared/widgets/sliding_tab_bar.dart';
 import '../authentication/auth_page.dart';
+import '../error_reports/error_report_pages.dart';
 import '../profile/account_page.dart';
 import '../profile/profile_repository.dart';
 import '../profile/profile_widgets.dart' show ProfileSection;
@@ -877,6 +878,21 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                       );
                     },
                   ),
+                IconButton(
+                  key: const ValueKey('report-problem'),
+                  tooltip: 'Report a problem',
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => ErrorReportsPage(
+                        reports: sampleErrorReports(vendor: true),
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(
+                    Icons.bug_report_outlined,
+                    color: VendorColors.green,
+                  ),
+                ),
                 PopupMenuButton<String>(
                   tooltip: 'Account options',
                   icon: const Icon(

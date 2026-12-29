@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../authentication/auth_page.dart';
+import '../error_reports/error_report_pages.dart';
 import '../profile/account_page.dart';
 import '../profile/profile_repository.dart';
 import '../../shared/widgets/dashboard_backdrop.dart';
@@ -10,6 +11,7 @@ import 'vendor_application_details_page.dart';
 import 'vendor_application_repository.dart';
 import 'admin_accounts_page.dart';
 import 'admin_accounts_repository.dart';
+import 'admin_error_reports_page.dart';
 import 'admin_payments_page.dart';
 import 'admin_reviews_page.dart';
 import 'admin_universities_page.dart';
@@ -46,6 +48,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   late String _name = widget.name;
   bool _expanded = false;
   int _selectedTab = 0;
+  var _errorReports = sampleAdminErrorReports();
   final _scroll = ScrollController();
   late final VendorApplicationRepository _applicationRepository =
       widget.applicationRepository ?? SupabaseVendorApplicationRepository();
@@ -186,6 +189,33 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           ),
         ),
         actions: [
+          Builder(
+            builder: (context) {
+              final open = _errorReports
+                  .where((r) => r.status == ErrorReportStatus.open)
+                  .length;
+              return IconButton(
+                key: const ValueKey('admin-error-reports'),
+                tooltip: open == 0
+                    ? 'Error reports'
+                    : 'Error reports, $open open',
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => AdminErrorReportsPage(
+                      reports: _errorReports,
+                      onChanged: (reports) =>
+                          setState(() => _errorReports = reports),
+                    ),
+                  ),
+                ),
+                icon: Badge(
+                  isLabelVisible: open > 0,
+                  label: Text('$open'),
+                  child: const Icon(Icons.bug_report_outlined, color: _green),
+                ),
+              );
+            },
+          ),
           PopupMenuButton<String>(
             tooltip: 'Account options',
             icon: const Icon(
