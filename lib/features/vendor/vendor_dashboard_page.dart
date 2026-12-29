@@ -13,6 +13,7 @@ import '../messaging/messaging_pages.dart';
 import '../messaging/messaging_repository.dart';
 import 'vendor_catalog.dart';
 import 'vendor_categories_page.dart';
+import 'vendor_delivery_page.dart';
 import 'vendor_food_editor.dart';
 import 'vendor_food_repository.dart';
 import 'vendor_menu_editor.dart';
@@ -128,7 +129,9 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   int _tab = 0;
   VendorMenuFilter _menuFilter = VendorMenuFilter.all;
   String? _category;
-  Timer? _midnightRefresh;
+  Timer? _menuRefreshTimer;
+  final _deliveryPreviews = <String, VendorDeliveryPreview>{};
+  final _readDeliveryNotices = <({String id, DateTime closedAt})>{};
   late final VendorFoodRepository? _foodRepository =
       widget.foodRepository ??
       (widget.catalog == null ? SupabaseVendorFoodRepository() : null);
@@ -158,7 +161,8 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     WidgetsBinding.instance.addObserver(this);
     if (_scheduleRepository != null) _catalog.replaceMenus([]);
     _catalog.removeExpiredClosedMenus(DateTime.now());
-    _scheduleMidnightRefresh();
+    _catalog.addListener(_scheduleMenuRefresh);
+    _scheduleMenuRefresh();
     _loadFoods();
     _loadMenus();
     _refreshNotifications();
@@ -240,17 +244,114 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   void _openMenuOrders(VendorMenu menu) {
     final repository = _ordersRepository;
     if (repository == null) return;
-    openVendorMenuOrders(context, repository, (
-      id: menu.id,
-      session: menu.session.name,
-      date: menu.date,
-    ));
+    openVendorMenuOrders(
+      context,
+      repository,
+      _orderMenu(menu),
+      deliveryFooter: _buildDeliveryFooter,
+    );
   }
 
+  VendorOrderMenu _orderMenu(VendorMenu menu) =>
+      (id: menu.id, session: menu.session.name, date: menu.date);
+
+  List<VendorMenu> get _closedMenus {
+    final now = DateTime.now();
+    return _catalog.menus
+        .where((menu) => _deliveryAvailable(menu, now))
+        .toList()
+      ..sort((a, b) => b.closingAt.compareTo(a.closingAt));
+  }
+
+  bool _deliveryAvailable(VendorMenu menu, DateTime now) =>
+      menu.isPublished && !now.isBefore(menu.closingAt);
+
+  Widget? _buildDeliveryFooter(VendorOrderMenu orderMenu) {
+    final now = DateTime.now();
+    final menu = _catalog.menus
+        .where((menu) => menu.id == orderMenu.id)
+        .firstOrNull;
+    // Older closed menus can be absent from the dashboard catalog.
+    final closed = menu == null
+        ? DateUtils.dateOnly(orderMenu.date).isBefore(DateUtils.dateOnly(now))
+        : _deliveryAvailable(menu, now);
+    if (!closed) return null;
+    return Material(
+      color: VendorColors.cream,
+      elevation: 2,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: FilledButton.icon(
+          key: ValueKey('manage-delivery-${orderMenu.id}'),
+          onPressed: () => _openDelivery(menu: orderMenu),
+          icon: const Icon(Icons.local_shipping_outlined),
+          label: const Text('Manage Delivery'),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openDelivery({VendorOrderMenu? menu}) {
+    final id = menu?.id ?? 'delivery-example';
+    final label = menu == null
+        ? 'Lunch · Example menu'
+        : vendorOrderMenuLabel(menu);
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => VendorDeliveryPage(
+          menuLabel: label,
+          preview: _deliveryPreviews.putIfAbsent(
+            id,
+            VendorDeliveryPreview.sample,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _deliveryNotice([VendorMenu? menu]) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: VendorPanel(
+      padding: EdgeInsets.zero,
+      child: ListTile(
+        contentPadding: const EdgeInsets.all(16),
+        leading: const Icon(
+          Icons.local_shipping_outlined,
+          color: VendorColors.green,
+        ),
+        title: const Text('Menu ordering closed'),
+        subtitle: Text(
+          menu == null
+              ? 'Delivery preview · Example menu'
+              : '${menu.session.label} · ${vendorDate(menu.date)}\nPreview · Plan delivery',
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () {
+          if (menu != null) {
+            setState(
+              () => _readDeliveryNotices.add((
+                id: menu.id,
+                closedAt: menu.closingAt,
+              )),
+            );
+          }
+          _openDelivery(menu: menu == null ? null : _orderMenu(menu));
+        },
+      ),
+    ),
+  );
+
   Future<void> _openNotifications(VendorOrderDataSource repository) async {
+    final closedMenus = _closedMenus;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => VendorOrderNotificationsPage(repository: repository),
+        builder: (_) => VendorOrderNotificationsPage(
+          repository: repository,
+          previewAlerts: [
+            if (closedMenus.isEmpty) _deliveryNotice(),
+            for (final menu in closedMenus) _deliveryNotice(menu),
+          ],
+        ),
       ),
     );
     if (mounted) setState(_refreshNotifications);
@@ -360,18 +461,25 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
     }
   }
 
-  void _scheduleMidnightRefresh() {
-    _midnightRefresh?.cancel();
+  void _scheduleMenuRefresh() {
+    _menuRefreshTimer?.cancel();
     final now = DateTime.now();
-    final nextDay = DateTime(now.year, now.month, now.day + 1);
-    _midnightRefresh = Timer(nextDay.difference(now), _refreshMenus);
+    var nextRefresh = DateTime(now.year, now.month, now.day + 1);
+    for (final menu in _catalog.menus) {
+      if (menu.isPublished &&
+          menu.closingAt.isAfter(now) &&
+          menu.closingAt.isBefore(nextRefresh)) {
+        nextRefresh = menu.closingAt;
+      }
+    }
+    _menuRefreshTimer = Timer(nextRefresh.difference(now), _refreshMenus);
   }
 
   void _refreshMenus() {
     if (!mounted) return;
     _catalog.removeExpiredClosedMenus(DateTime.now());
     setState(() {});
-    _scheduleMidnightRefresh();
+    _scheduleMenuRefresh();
   }
 
   @override
@@ -388,7 +496,8 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _midnightRefresh?.cancel();
+    _menuRefreshTimer?.cancel();
+    _catalog.removeListener(_scheduleMenuRefresh);
     _stopWatchingOrders?.call();
     _scroll.dispose();
     if (widget.catalog == null) _catalog.dispose();
@@ -619,6 +728,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
       return;
     }
     final error = _catalog.closeMenuOrders(menu.id, DateTime.now());
+    if (error == null) setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(error ?? 'Orders closed in the local preview.')),
     );
@@ -743,19 +853,29 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                 if (_orderPreview case final repository?)
                   FutureBuilder<bool>(
                     future: _hasUnread,
-                    builder: (context, snapshot) => IconButton(
-                      tooltip: snapshot.data == true
-                          ? 'Notifications, unread updates'
-                          : 'Notifications',
-                      onPressed: () => _openNotifications(repository),
-                      icon: Badge(
-                        isLabelVisible: snapshot.data == true,
-                        child: const Icon(
-                          Icons.notifications_outlined,
-                          color: VendorColors.green,
+                    builder: (context, snapshot) {
+                      final unread =
+                          snapshot.data == true ||
+                          _closedMenus.any(
+                            (menu) => !_readDeliveryNotices.contains((
+                              id: menu.id,
+                              closedAt: menu.closingAt,
+                            )),
+                          );
+                      return IconButton(
+                        tooltip: unread
+                            ? 'Notifications, unread updates'
+                            : 'Notifications',
+                        onPressed: () => _openNotifications(repository),
+                        icon: Badge(
+                          isLabelVisible: unread,
+                          child: const Icon(
+                            Icons.notifications_outlined,
+                            color: VendorColors.green,
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 PopupMenuButton<String>(
                   tooltip: 'Account options',
@@ -808,6 +928,7 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
                           constraints: const BoxConstraints(maxWidth: 850),
                           child: VendorOrdersPage(
                             repository: _ordersRepository,
+                            deliveryFooter: _buildDeliveryFooter,
                           ),
                         ),
                       )
