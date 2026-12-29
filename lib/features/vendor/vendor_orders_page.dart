@@ -83,10 +83,29 @@ class VendorOrderPreviewBanner extends StatelessWidget {
   );
 }
 
+typedef VendorDeliveryFooterBuilder = Widget? Function(VendorOrderMenu menu);
+
+Widget _withDeliveryFooter(Widget content, Widget? footer) {
+  if (footer == null) return content;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Expanded(child: content),
+      footer,
+    ],
+  );
+}
+
 class VendorOrdersPage extends StatefulWidget {
-  const VendorOrdersPage({super.key, required this.repository, this.menu});
+  const VendorOrdersPage({
+    super.key,
+    required this.repository,
+    this.menu,
+    this.deliveryFooter,
+  });
   final VendorOrderDataSource repository;
   final VendorOrderMenu? menu;
+  final VendorDeliveryFooterBuilder? deliveryFooter;
 
   @override
   State<VendorOrdersPage> createState() => _VendorOrdersPageState();
@@ -266,7 +285,10 @@ class _VendorOrdersPageState extends State<VendorOrdersPage> {
         );
     return menu == null
         ? body
-        : VendorOrderScaffold(title: vendorOrderMenuLabel(menu), body: body);
+        : VendorOrderScaffold(
+            title: vendorOrderMenuLabel(menu),
+            body: _withDeliveryFooter(body, widget.deliveryFooter?.call(menu)),
+          );
   }
 
   List<Widget> _menuCards(
@@ -308,8 +330,12 @@ class _VendorOrdersPageState extends State<VendorOrdersPage> {
                 style: vendorText(14, color: VendorColors.muted),
               ),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () =>
-                  openVendorMenuOrders(context, widget.repository, entry.key),
+              onTap: () => openVendorMenuOrders(
+                context,
+                widget.repository,
+                entry.key,
+                deliveryFooter: widget.deliveryFooter,
+              ),
             ),
           ),
         ),
@@ -320,10 +346,15 @@ class _VendorOrdersPageState extends State<VendorOrdersPage> {
 Future<void> openVendorMenuOrders(
   BuildContext context,
   VendorOrderDataSource repository,
-  VendorOrderMenu menu,
-) => Navigator.of(context).push<void>(
+  VendorOrderMenu menu, {
+  VendorDeliveryFooterBuilder? deliveryFooter,
+}) => Navigator.of(context).push<void>(
   MaterialPageRoute(
-    builder: (_) => VendorOrdersPage(repository: repository, menu: menu),
+    builder: (_) => VendorOrdersPage(
+      repository: repository,
+      menu: menu,
+      deliveryFooter: deliveryFooter,
+    ),
   ),
 );
 

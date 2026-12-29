@@ -5,8 +5,13 @@ import 'vendor_orders_repository.dart';
 import 'vendor_ui.dart';
 
 class VendorOrderNotificationsPage extends StatefulWidget {
-  const VendorOrderNotificationsPage({super.key, required this.repository});
+  const VendorOrderNotificationsPage({
+    super.key,
+    required this.repository,
+    this.previewAlerts = const [],
+  });
   final VendorOrderDataSource repository;
+  final List<Widget> previewAlerts;
 
   @override
   State<VendorOrderNotificationsPage> createState() =>
@@ -94,33 +99,34 @@ class _VendorOrderNotificationsPageState
     body: FutureBuilder<List<VendorNotice>>(
       future: _notices,
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Center(
-            child: TextButton(
-              onPressed: _refresh,
-              child: const Text('Could not load notifications. Retry'),
-            ),
-          );
-        }
-        final notices = snapshot.data;
-        if (notices == null) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (notices.isEmpty) {
-          return const Center(child: Text('No notifications yet'));
-        }
+        final notices = snapshot.data ?? const <VendorNotice>[];
+        final alerts = widget.previewAlerts;
+        final contentOffset =
+            alerts.length + (widget.repository.isPreview ? 1 : 0);
         return RefreshIndicator(
           onRefresh: _refresh,
           child: ListView.builder(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(16),
-            itemCount: notices.length + (widget.repository.isPreview ? 1 : 0),
+            itemCount: contentOffset + (notices.isEmpty ? 1 : notices.length),
             itemBuilder: (context, index) {
-              if (index == 0 && widget.repository.isPreview) {
+              if (index < alerts.length) return alerts[index];
+              if (index == alerts.length && widget.repository.isPreview) {
                 return const VendorOrderPreviewBanner();
               }
-              final notice =
-                  notices[index - (widget.repository.isPreview ? 1 : 0)];
+              if (notices.isEmpty) {
+                if (snapshot.hasError) {
+                  return TextButton(
+                    onPressed: _refresh,
+                    child: const Text('Could not load notifications. Retry'),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                return const Center(child: Text('No other notifications'));
+              }
+              final notice = notices[index - contentOffset];
               final icon = switch (notice.type) {
                 'new_order' => Icons.receipt_long_outlined,
                 'order_cancelled' => Icons.cancel_outlined,
