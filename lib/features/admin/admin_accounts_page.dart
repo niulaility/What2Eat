@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../reviews/admin_vendor_reviews.dart';
 import 'admin_accounts_repository.dart';
 import 'vendor_application_repository.dart';
 
@@ -80,9 +81,20 @@ class AdminAccountsPage extends StatefulWidget {
   State<AdminAccountsPage> createState() => _AdminAccountsPageState();
 }
 
+/// Which vendors the Vendors list shows.
+enum _VendorFilter { all, pending, active }
+
 class _AdminAccountsPageState extends State<AdminAccountsPage> {
   AccountRole _role = AccountRole.student;
+  _VendorFilter _vendorFilter = _VendorFilter.all;
   String _query = '';
+
+  bool _matchesVendorFilter(RegisteredAccount account) =>
+      switch (_vendorFilter) {
+        _VendorFilter.all => true,
+        _VendorFilter.pending => account.isPendingVendor,
+        _VendorFilter.active => account.isActiveVendor,
+      };
 
   @override
   Widget build(BuildContext context) => Column(
@@ -107,8 +119,14 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
 
   Widget _list(List<RegisteredAccount> all) {
     final query = _query.trim().toLowerCase();
+    final vendors = all.where((a) => a.role == AccountRole.vendor).toList();
     final shown = all
-        .where((a) => a.role == _role && a.searchText.contains(query))
+        .where(
+          (a) =>
+              a.role == _role &&
+              (_role != AccountRole.vendor || _matchesVendorFilter(a)) &&
+              a.searchText.contains(query),
+        )
         .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -132,6 +150,36 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
               ),
           ],
         ),
+        // Vendors: all of them, those waiting for review, or active ones.
+        if (_role == AccountRole.vendor) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (filter, label, count) in [
+                (_VendorFilter.all, 'All', vendors.length),
+                (
+                  _VendorFilter.pending,
+                  'Pending',
+                  vendors.where((a) => a.isPendingVendor).length,
+                ),
+                (
+                  _VendorFilter.active,
+                  'Active',
+                  vendors.where((a) => a.isActiveVendor).length,
+                ),
+              ])
+                ChoiceChip(
+                  key: ValueKey('vendor-filter-${filter.name}'),
+                  label: Text('$label ($count)'),
+                  selected: _vendorFilter == filter,
+                  selectedColor: const Color(0xFFFFD85C),
+                  onSelected: (_) => setState(() => _vendorFilter = filter),
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
         TextField(
           key: const ValueKey('account-search'),
@@ -157,7 +205,12 @@ class _AdminAccountsPageState extends State<AdminAccountsPage> {
             padding: const EdgeInsets.all(24),
             child: Text(
               query.isEmpty
-                  ? 'No ${_role == AccountRole.vendor ? 'vendor' : 'student'} accounts yet.'
+                  ? switch ((_role, _vendorFilter)) {
+                      (AccountRole.student, _) => 'No student accounts yet.',
+                      (_, _VendorFilter.pending) => 'No pending vendors.',
+                      (_, _VendorFilter.active) => 'No active vendors.',
+                      _ => 'No vendor accounts yet.',
+                    }
                   : 'No accounts match your search.',
               textAlign: TextAlign.center,
             ),
@@ -371,6 +424,20 @@ class AccountDetailsPage extends StatelessWidget {
     }
   }
 
+  /// Asks for the reason, then sends the vendor a warning (preview: not
+  /// sent yet). Stays on the page.
+  Future<void> _sendWarning(BuildContext context) async {
+    final message = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _VendorWarningDialog(account: account),
+    );
+    if (message == null || !context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final vendor = account.role == AccountRole.vendor;
@@ -383,13 +450,35 @@ class AccountDetailsPage extends StatelessWidget {
                 top: false,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                  child: account.isActive
-                      ? OutlinedButton.icon(
-                          key: const ValueKey('suspend-account'),
-                          style: OutlinedButton.styleFrom(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Active vendors can be warned before being suspended.
+                      if (account.isActiveVendor) ...[
+                        FilledButton.icon(
+                          key: const ValueKey('send-warning'),
+                          style: FilledButton.styleFrom(
                             minimumSize: const Size.fromHeight(52),
-                            foregroundColor: _red,
-                            side: const BorderSide(color: _red),
+                            backgroundColor: const Color(0xFFFFD85C),
+                            foregroundColor: _ink,
+                          ),
+                          onPressed: () => _sendWarning(context),
+                          icon: const Icon(Icons.warning_amber_rounded),
+                          label: const Text(
+                            'Send warning',
+                            style: TextStyle(fontSize: 16),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      account.isActive
+                      ? FilledButton.icon(
+                          key: const ValueKey('suspend-account'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(52),
+                            backgroundColor: _red,
+                            foregroundColor: Colors.white,
                           ),
                           onPressed: () => _change(context, true),
                           icon: const Icon(Icons.block),
@@ -410,6 +499,8 @@ class AccountDetailsPage extends StatelessWidget {
                             style: TextStyle(fontSize: 16),
                           ),
                         ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -495,6 +586,20 @@ class AccountDetailsPage extends StatelessWidget {
                             account.vendorActive ? 'Approved' : 'Suspended',
                         },
                       ),
+                  ],
+                  // Active vendors: their ratings and reviews.
+                  if (account.isActiveVendor) ...[
+                    const Divider(height: 28, color: _line),
+                    const Text(
+                      'Ratings & reviews',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: _ink,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    AdminVendorReviews(vendorKey: account.id),
                   ],
                 ],
               ),
@@ -668,4 +773,91 @@ class _AccountSuspensionDialogState extends State<_AccountSuspensionDialog> {
       ),
     );
   }
+}
+
+/// Asks for the reason of a warning to an active vendor. The reason is
+/// emailed to the vendor (preview: nothing is sent yet). Pops with the
+/// confirmation message.
+class _VendorWarningDialog extends StatefulWidget {
+  const _VendorWarningDialog({required this.account});
+  final RegisteredAccount account;
+  @override
+  State<_VendorWarningDialog> createState() => _VendorWarningDialogState();
+}
+
+class _VendorWarningDialogState extends State<_VendorWarningDialog> {
+  final _form = GlobalKey<FormState>();
+  final _reason = TextEditingController();
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!_form.currentState!.validate()) return;
+    Navigator.of(context).pop(
+      'Preview · Warning to ${widget.account.businessName ?? widget.account.name} '
+      'was not sent yet.',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Send warning?'),
+    scrollable: true,
+    content: Form(
+      key: _form,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            widget.account.businessName ?? widget.account.name,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          Text(widget.account.email),
+          const SizedBox(height: 12),
+          const Text(
+            'The vendor will receive this warning and its reason by email. '
+            'Repeated or serious issues may lead to suspension.',
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            key: const ValueKey('vendor-warning-field'),
+            controller: _reason,
+            minLines: 3,
+            maxLines: 6,
+            maxLength: 1000,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            decoration: const InputDecoration(
+              labelText: 'Reason for warning',
+              alignLabelWithHint: true,
+              border: OutlineInputBorder(),
+              errorMaxLines: 3,
+            ),
+            validator: (value) => (value ?? '').trim().length < 10
+                ? 'Enter a reason of at least 10 characters.'
+                : null,
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        key: const ValueKey('confirm-vendor-warning'),
+        onPressed: _submit,
+        style: FilledButton.styleFrom(
+          backgroundColor: const Color(0xFFFFD85C),
+          foregroundColor: _ink,
+        ),
+        child: const Text('Send warning'),
+      ),
+    ],
+  );
 }

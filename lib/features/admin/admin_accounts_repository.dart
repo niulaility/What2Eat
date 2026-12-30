@@ -56,6 +56,14 @@ class RegisteredAccount {
     };
   }
 
+  /// An approved vendor whose account and business are both active.
+  bool get isActiveVendor =>
+      role == AccountRole.vendor && statusLabel == 'Active';
+
+  /// A vendor whose application is waiting for review.
+  bool get isPendingVendor =>
+      role == AccountRole.vendor && statusLabel == 'Application pending';
+
   /// Text matched by the account search.
   String get searchText =>
       '$name $username $email ${businessName ?? ''}'.toLowerCase();
