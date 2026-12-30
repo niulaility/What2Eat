@@ -81,6 +81,10 @@ class PreviewReviewStore extends ChangeNotifier {
   PreviewReviewStore._();
   static final instance = PreviewReviewStore._();
 
+  /// The signed-in vendor's own reviews in the preview (the dashboard
+  /// doesn't look up its vendor id until reviews are linked).
+  static const myVendorKey = 'my-vendor';
+
   final Map<String, List<VendorReview>> _byVendor = {};
 
   /// The vendor's reviews, newest first.
@@ -133,7 +137,7 @@ class PreviewReviewStore extends ChangeNotifier {
       ),
       VendorReview(
         id: 'sample-5',
-        customerName: 'You',
+        customerName: 'Chen Wei',
         createdAt: now.subtract(const Duration(days: 9)),
         rating: 4,
         comment: 'Loved the mee goreng. Will order again next week.',

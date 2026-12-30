@@ -12,6 +12,9 @@ import '../profile/profile_repository.dart';
 import '../profile/profile_widgets.dart' show ProfileSection;
 import '../messaging/messaging_pages.dart';
 import '../messaging/messaging_repository.dart';
+import '../reviews/review_models.dart';
+import '../reviews/review_widgets.dart';
+import '../reviews/vendor_reviews_page.dart';
 import 'vendor_catalog.dart';
 import 'vendor_categories_page.dart';
 import 'vendor_delivery_page.dart';
@@ -1076,9 +1079,53 @@ class _VendorDashboardPageState extends State<VendorDashboardPage>
           const SizedBox(height: 24),
           _latestReceivedOrders(repository),
         ],
+        const SizedBox(height: 24),
+        _latestReviews(),
       ],
     );
   }
+
+  void _openReviews() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => VendorReviewsPage(
+        vendorId: PreviewReviewStore.myVendorKey,
+        vendorName: _name,
+        forVendor: true,
+      ),
+    ),
+  );
+
+  /// The vendor's rating and newest reviews (preview: sample data).
+  /// Vendors can read reviews but not change or delete them.
+  Widget _latestReviews() => ListenableBuilder(
+    listenable: PreviewReviewStore.instance,
+    builder: (context, _) {
+      final reviews = PreviewReviewStore.instance.reviewsFor(
+        PreviewReviewStore.myVendorKey,
+      );
+      return Column(
+        key: const ValueKey('vendor-latest-reviews'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          VendorSectionTitle(
+            'Ratings & reviews',
+            action: TextButton(
+              key: const ValueKey('vendor-reviews-view-all'),
+              onPressed: _openReviews,
+              child: const Text('View all'),
+            ),
+          ),
+          RatingSummaryCard(summary: VendorRatingSummary.of(reviews)),
+          const SizedBox(height: 12),
+          if (reviews.isEmpty)
+            const VendorPanel(child: Text('No reviews yet'))
+          else
+            for (final review in reviews.take(2))
+              ReviewCard(review: review, markMine: false),
+        ],
+      );
+    },
+  );
 
   Widget _summaryCard(String id, String label, String description, int count) =>
       Semantics(

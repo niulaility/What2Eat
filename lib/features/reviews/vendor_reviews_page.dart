@@ -10,6 +10,9 @@ import 'write_review_page.dart';
 /// Customers can show only their own reviews and delete them. Customers who
 /// have ordered from the vendor can add a review from the bottom bar.
 ///
+/// [forVendor]: the vendor reading their own reviews. Read only: no filter,
+/// no deleting and no adding.
+///
 /// Preview: the reviews are sample data kept in memory.
 class VendorReviewsPage extends StatefulWidget {
   const VendorReviewsPage({
@@ -17,9 +20,11 @@ class VendorReviewsPage extends StatefulWidget {
     required this.vendorId,
     required this.vendorName,
     this.canReview,
+    this.forVendor = false,
   });
 
   final String vendorId, vendorName;
+  final bool forVendor;
 
   /// Whether the customer may add a review. `null` checks for a confirmed
   /// order from the vendor.
@@ -36,7 +41,7 @@ class _VendorReviewsPageState extends State<VendorReviewsPage> {
   @override
   void initState() {
     super.initState();
-    if (widget.canReview == null) _checkCanReview();
+    if (widget.canReview == null && !widget.forVendor) _checkCanReview();
   }
 
   Future<void> _checkCanReview() async {
@@ -66,20 +71,22 @@ class _VendorReviewsPageState extends State<VendorReviewsPage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Ratings & reviews',
-              style: TextStyle(
+            Text(
+              widget.forVendor ? 'Your ratings & reviews' : 'Ratings & reviews',
+              style: const TextStyle(
                 fontWeight: FontWeight.w700,
                 color: What2EatTheme.darkGreenText,
               ),
             ),
-            Text(
-              widget.vendorName,
-              style: const TextStyle(
-                fontSize: 13,
-                color: What2EatTheme.mutedText,
+            // Customers see which vendor; the vendor only sees their own.
+            if (!widget.forVendor)
+              Text(
+                widget.vendorName,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: What2EatTheme.mutedText,
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -103,6 +110,7 @@ class _VendorReviewsPageState extends State<VendorReviewsPage> {
               // The vendor's overall rating, whichever filter is chosen.
               RatingSummaryCard(summary: VendorRatingSummary.of(reviews)),
               const SizedBox(height: 14),
+              if (!widget.forVendor) ...[
               Row(
                 spacing: 8,
                 children: [
@@ -123,6 +131,7 @@ class _VendorReviewsPageState extends State<VendorReviewsPage> {
                 ],
               ),
               const SizedBox(height: 14),
+              ],
               if (shown.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 40),
@@ -141,7 +150,8 @@ class _VendorReviewsPageState extends State<VendorReviewsPage> {
                 ReviewCard(
                   key: ValueKey('review-${review.id}'),
                   review: review,
-                  onDelete: review.isMine
+                  markMine: !widget.forVendor,
+                  onDelete: review.isMine && !widget.forVendor
                       ? () => deleteMyReview(context, widget.vendorId, review)
                       : null,
                 ),
@@ -150,7 +160,7 @@ class _VendorReviewsPageState extends State<VendorReviewsPage> {
         },
       ),
       // Always visible to customers who have ordered from the vendor.
-      bottomNavigationBar: _canReview
+      bottomNavigationBar: _canReview && !widget.forVendor
           ? Container(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
               decoration: const BoxDecoration(

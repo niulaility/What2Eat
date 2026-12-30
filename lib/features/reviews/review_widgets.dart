@@ -158,10 +158,19 @@ class RatingSummaryCard extends StatelessWidget {
 }
 
 /// One review. [onDelete] is given only for the customer's own reviews.
+/// [markMine] highlights them as "Your review" (off for the vendor).
 class ReviewCard extends StatelessWidget {
-  const ReviewCard({super.key, required this.review, this.onDelete});
+  const ReviewCard({
+    super.key,
+    required this.review,
+    this.onDelete,
+    this.markMine = true,
+  });
   final VendorReview review;
   final VoidCallback? onDelete;
+  final bool markMine;
+
+  bool get _mine => markMine && review.isMine;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -171,7 +180,7 @@ class ReviewCard extends StatelessWidget {
       color: Colors.white,
       borderRadius: BorderRadius.circular(16),
       border: Border.all(
-        color: review.isMine ? What2EatTheme.goldenYellow : What2EatTheme.border,
+        color: _mine ? What2EatTheme.goldenYellow : What2EatTheme.border,
       ),
     ),
     child: Column(
@@ -196,7 +205,7 @@ class ReviewCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    review.isMine ? 'Your review' : review.customerName,
+                    _mine ? 'Your review' : review.customerName,
                     style: const TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
