@@ -6,6 +6,7 @@ import '../messaging/messaging_pages.dart';
 import '../orders/models/cart_models.dart';
 import '../orders/models/order_history_models.dart';
 import '../orders/widgets/order_widgets.dart';
+import '../reviews/write_review_page.dart';
 import '../student/theme/what2eat_theme.dart';
 import 'delivery_tracking_models.dart';
 
@@ -112,8 +113,14 @@ class _DeliveryTrackingPageState extends State<DeliveryTrackingPage> {
                   children: [
                     OutlinedButton.icon(
                       key: const ValueKey('leave-review'),
-                      // Reviews are added in a later commit.
-                      onPressed: () {},
+                      onPressed: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => WriteReviewPage(
+                            vendorId: order.vendorId,
+                            vendorName: order.vendorName,
+                          ),
+                        ),
+                      ),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: What2EatTheme.forestGreen,
                         side: const BorderSide(

@@ -424,6 +424,24 @@ class OrderRepository {
     }
   }
 
+  /// Whether the signed-in customer has a confirmed order from [vendorId]:
+  /// only they can review the vendor. False if it can't be checked.
+  Future<bool> hasConfirmedOrderFrom(String vendorId) async {
+    try {
+      final rows = await _db
+          .from('orders')
+          .select('id')
+          .eq('vendor_id', vendorId)
+          .eq('status', 'confirmed')
+          .limit(1)
+          .timeout(_timeout);
+      return rows.isNotEmpty;
+    } catch (error) {
+      debugPrint('OrderRepository: $error');
+      return false;
+    }
+  }
+
   /// Saved `order_items` (with their `order_item_options`) as lines, in the
   /// order they were bought.
   static List<CartLine> _linesFrom(dynamic rows) {

@@ -8,6 +8,9 @@ import 'theme/what2eat_theme.dart';
 import 'widgets/menu_status_badge.dart';
 import '../messaging/messaging_pages.dart';
 import '../messaging/messaging_repository.dart';
+import '../reviews/review_models.dart';
+import '../reviews/review_widgets.dart';
+import '../reviews/vendor_reviews_page.dart';
 import 'vendor_session_menu_page.dart';
 
 /// Vendor profile for customers: business details, messaging, and every meal
@@ -205,6 +208,21 @@ class _VendorProfilePageState extends State<VendorProfilePage>
         children: [
           _buildVendorProfileCard(),
           const SizedBox(height: 16),
+          OutlinedButton.icon(
+            key: const ValueKey('open-reviews'),
+            onPressed: _openReviews,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: What2EatTheme.forestGreen,
+              side: const BorderSide(
+                color: What2EatTheme.forestGreen,
+                width: 1.5,
+              ),
+              minimumSize: const Size(0, 48),
+            ),
+            icon: const Icon(Icons.star_outline_rounded),
+            label: const Text('Ratings & reviews'),
+          ),
+          const SizedBox(height: 10),
           MessageVendorButton(
             vendorId: vendor.id,
             vendorName: vendor.businessName,
@@ -283,6 +301,15 @@ class _VendorProfilePageState extends State<VendorProfilePage>
     );
   }
 
+  void _openReviews() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => VendorReviewsPage(
+        vendorId: vendor.id,
+        vendorName: vendor.businessName,
+      ),
+    ),
+  );
+
   Widget _buildVendorProfileCard() {
     return Container(
       padding: const EdgeInsets.all(18),
@@ -316,15 +343,30 @@ class _VendorProfilePageState extends State<VendorProfilePage>
               ),
               const SizedBox(width: 14),
               Expanded(
-                child: Text(
-                  vendor.businessName,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w900,
-                    color: What2EatTheme.darkGreenText,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      vendor.businessName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w900,
+                        color: What2EatTheme.darkGreenText,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    ListenableBuilder(
+                      listenable: PreviewReviewStore.instance,
+                      builder: (context, _) => RatingLabel(
+                        key: const ValueKey('profile-rating'),
+                        summary: VendorRatingSummary.of(
+                          PreviewReviewStore.instance.reviewsFor(vendor.id),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
