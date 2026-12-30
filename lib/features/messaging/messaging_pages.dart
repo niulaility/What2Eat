@@ -363,8 +363,9 @@ class MessageVendorButton extends StatelessWidget {
     required this.vendorId,
     required this.vendorName,
     this.repository,
+    this.label = 'Message vendor',
   });
-  final String vendorId, vendorName;
+  final String vendorId, vendorName, label;
   final MessagingRepository? repository;
   @override
   Widget build(BuildContext context) => FilledButton.icon(
@@ -386,7 +387,7 @@ class MessageVendorButton extends StatelessWidget {
             ),
           ),
     icon: const Icon(Icons.chat_bubble_outline),
-    label: const Text('Message vendor'),
+    label: Text(label),
   );
 }
 

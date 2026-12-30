@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../delivery/delivery_tracking_page.dart';
 import '../messaging/messaging_pages.dart';
 import '../student/theme/what2eat_theme.dart';
 import 'data/order_repository.dart';
@@ -337,6 +338,11 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> {
       order.status == OrderHistoryStatus.confirmed &&
       DateTime.now().isBefore(order.orderClosingAt);
 
+  /// Once ordering has closed, confirmed orders can be tracked instead.
+  bool get _canTrack =>
+      order.status == OrderHistoryStatus.confirmed &&
+      !DateTime.now().isBefore(order.orderClosingAt);
+
   /// Asks the customer to confirm, then cancels with cancel_order(). The
   /// customer gets a voucher for the same vendor instead of a refund.
   Future<void> _cancel() async {
@@ -511,8 +517,9 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> {
           ),
         ],
       ),
-      // Always at the bottom: message the vendor about this order, with
-      // Cancel order above it while the order can still be cancelled.
+      // Always at the bottom: message the vendor about this order. Above it,
+      // a confirmed order shows Cancel order while ordering is open, then
+      // Track delivery once it has closed (never both).
       bottomNavigationBar: Container(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         decoration: const BoxDecoration(
@@ -551,6 +558,24 @@ class _OrderDetailsPageState extends State<OrderDetailsPage> {
                     '${formatClock(order.orderClosingAt)}, '
                     '${formatMenuDate(order.orderClosingAt)})',
                   ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (_canTrack) ...[
+                FilledButton.icon(
+                  key: const ValueKey('track-delivery'),
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => DeliveryTrackingPage(order: order),
+                    ),
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: What2EatTheme.goldenYellow,
+                    foregroundColor: What2EatTheme.darkGreenText,
+                    minimumSize: const Size(0, 48),
+                  ),
+                  icon: const Icon(Icons.delivery_dining_rounded),
+                  label: const Text('Track delivery'),
                 ),
                 const SizedBox(height: 10),
               ],
