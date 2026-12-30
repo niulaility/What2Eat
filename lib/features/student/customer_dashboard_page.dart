@@ -9,6 +9,8 @@ import '../profile/account_page.dart';
 import '../messaging/messaging_pages.dart';
 import '../messaging/messaging_repository.dart';
 import '../orders/order_history_page.dart';
+import '../reviews/review_models.dart';
+import '../reviews/review_widgets.dart';
 import '../../shared/widgets/dashboard_backdrop.dart';
 import '../../shared/widgets/sliding_tab_bar.dart';
 import 'data/customer_discovery_repository.dart';
@@ -987,17 +989,27 @@ class _VendorDiscoveryCard extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text(
-                        vendor.businessName,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: What2EatTheme.darkGreenText,
+                    Text(
+                      vendor.businessName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: What2EatTheme.darkGreenText,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    // Same rating and review count as the vendor profile.
+                    ListenableBuilder(
+                      listenable: PreviewReviewStore.instance,
+                      builder: (context, _) => RatingLabel(
+                        key: ValueKey('vendor-rating-${vendor.id}'),
+                        summary: VendorRatingSummary.of(
+                          PreviewReviewStore.instance.reviewsFor(vendor.id),
                         ),
                       ),
                     ),
